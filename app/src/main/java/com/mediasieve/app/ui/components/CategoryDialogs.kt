@@ -49,7 +49,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,11 +56,7 @@ import com.mediasieve.app.data.model.CategoryTarget
 import com.mediasieve.app.data.model.SwipeDirection
 import com.mediasieve.app.data.storage.DirectoryEntry
 import com.mediasieve.app.ui.theme.CategoryIcons
-import com.mediasieve.app.ui.theme.MintPrimary
 import com.mediasieve.app.ui.theme.RoseDanger
-import com.mediasieve.app.ui.theme.SurfaceCard
-import com.mediasieve.app.ui.theme.SurfaceElevated
-import com.mediasieve.app.ui.theme.TextSecondary
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,10 +73,12 @@ fun CategoryPickerSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val colors = MaterialTheme.colorScheme
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SurfaceCard
+        containerColor = colors.surface.copy(alpha = 0.98f)
     ) {
         Column(
             modifier = Modifier
@@ -99,7 +96,7 @@ fun CategoryPickerSheet(
                     Text(
                         text = if (isCopyMode) "复制模式" else "移动模式",
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (isCopyMode) MaterialTheme.colorScheme.tertiary else MintPrimary
+                        color = if (isCopyMode) colors.tertiary else colors.primary
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Switch(
@@ -122,7 +119,7 @@ fun CategoryPickerSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(SurfaceElevated)
+                            .background(colors.surfaceVariant)
                             .clickable {
                                 onSelectCategory(cat)
                                 onDismiss()
@@ -153,6 +150,7 @@ fun CategoryPickerSheet(
                                 Text(
                                     text = shownName,
                                     style = MaterialTheme.typography.titleMedium,
+                                    color = colors.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -160,10 +158,10 @@ fun CategoryPickerSheet(
                                     Text(
                                         text = ".nomedia",
                                         fontSize = 10.sp,
-                                        color = MintPrimary,
+                                        color = colors.primary,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(4.dp))
-                                            .background(MintPrimary.copy(alpha = 0.15f))
+                                            .background(colors.primaryContainer)
                                             .padding(horizontal = 5.dp, vertical = 1.dp)
                                     )
                                 }
@@ -179,7 +177,7 @@ fun CategoryPickerSheet(
                             Text(
                                 text = cat.targetPath,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
+                                color = colors.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -214,6 +212,7 @@ fun CategoryEditorDialog(
     onSave: (CategoryTarget) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var disguisedName by remember { mutableStateOf(initial?.disguisedName ?: "系统备份") }
     var targetPath by remember {
@@ -222,7 +221,7 @@ fun CategoryEditorDialog(
         )
     }
     var iconKey by remember { mutableStateOf(initial?.iconKey ?: "folder") }
-    var colorHex by remember { mutableLongStateOf(initial?.colorHex ?: 0xFF34D399) }
+    var colorHex by remember { mutableLongStateOf(initial?.colorHex ?: 0xFF3B82F6) }
     var createNoMedia by remember { mutableStateOf(initial?.createNoMedia ?: false) }
     var isPrivate by remember { mutableStateOf(initial?.isPrivate ?: false) }
     var gestureDir by remember { mutableStateOf(initial?.gestureDirection) }
@@ -245,7 +244,7 @@ fun CategoryEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SurfaceCard,
+        containerColor = colors.surface.copy(alpha = 0.98f),
         title = {
             Text(if (initial == null) "新建分类目标" else "编辑分类「${initial.name}」")
         },
@@ -272,12 +271,12 @@ fun CategoryEditorDialog(
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("目标文件夹路径", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                    Text("目标文件夹路径", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(SurfaceElevated)
+                            .background(colors.surfaceVariant)
                             .clickable { showPathPicker = true }
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -285,13 +284,14 @@ fun CategoryEditorDialog(
                         Icon(
                             imageVector = Icons.Rounded.FolderOpen,
                             contentDescription = null,
-                            tint = MintPrimary,
+                            tint = colors.primary,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = targetPath,
                             style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurface,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
@@ -299,7 +299,6 @@ fun CategoryEditorDialog(
                     }
                 }
 
-                // .nomedia toggle
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -310,13 +309,12 @@ fun CategoryEditorDialog(
                         Text(
                             "阻止系统相册扫描此目录（强烈推荐给表情包和私密图）",
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                            color = colors.onSurfaceVariant
                         )
                     }
                     Switch(checked = createNoMedia, onCheckedChange = { createNoMedia = it })
                 }
 
-                // Private Vault toggle
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -336,7 +334,7 @@ fun CategoryEditorDialog(
                         Text(
                             "防社死模式可伪装名称或隐藏，进入目录支持密码/指纹锁",
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                            color = colors.onSurfaceVariant
                         )
                     }
                     Switch(
@@ -359,8 +357,7 @@ fun CategoryEditorDialog(
                     )
                 }
 
-                // 4-way swipe gesture binding
-                Text("全屏快划手势绑定（四向手势模式生效）", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                Text("全屏快划手势绑定（四向手势模式生效）", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -379,8 +376,7 @@ fun CategoryEditorDialog(
                     }
                 }
 
-                // Color picker
-                Text("标签色", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                Text("标签色", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -393,7 +389,7 @@ fun CategoryEditorDialog(
                                 .clip(CircleShape)
                                 .background(Color(hex))
                                 .then(
-                                    if (selected) Modifier.border(2.5.dp, Color.White, CircleShape)
+                                    if (selected) Modifier.border(2.5.dp, colors.onSurface, CircleShape)
                                     else Modifier
                                 )
                                 .clickable { colorHex = hex }
@@ -401,8 +397,7 @@ fun CategoryEditorDialog(
                     }
                 }
 
-                // Icon picker
-                Text("图标", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                Text("图标", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -415,7 +410,7 @@ fun CategoryEditorDialog(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(
                                     if (selected) Color(colorHex).copy(alpha = 0.25f)
-                                    else SurfaceElevated
+                                    else colors.surfaceVariant
                                 )
                                 .then(
                                     if (selected) Modifier.border(1.5.dp, Color(colorHex), RoundedCornerShape(10.dp))
@@ -427,7 +422,7 @@ fun CategoryEditorDialog(
                             Icon(
                                 imageVector = choice.icon,
                                 contentDescription = choice.label,
-                                tint = if (selected) Color(colorHex) else TextSecondary,
+                                tint = if (selected) Color(colorHex) else colors.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
                         }

@@ -99,12 +99,30 @@ interface OperationDao {
 
 @Dao
 interface RecentFolderDao {
-    @Query("SELECT * FROM recent_folders ORDER BY lastOpenedMs DESC LIMIT 12")
+    @Query("SELECT * FROM recent_folders ORDER BY lastOpenedMs DESC LIMIT 20")
     fun observeRecent(): Flow<List<RecentFolderEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: RecentFolderEntity)
 
     @Query("DELETE FROM recent_folders WHERE path = :path")
+    suspend fun deleteByPath(path: String)
+}
+
+@Dao
+interface PinnedFolderDao {
+    @Query("SELECT * FROM pinned_folders ORDER BY sortOrder ASC, pinnedAtMs DESC")
+    fun observeAll(): Flow<List<PinnedFolderEntity>>
+
+    @Query("SELECT * FROM pinned_folders ORDER BY sortOrder ASC, pinnedAtMs DESC")
+    suspend fun getAll(): List<PinnedFolderEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM pinned_folders WHERE path = :path)")
+    suspend fun isPinned(path: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: PinnedFolderEntity)
+
+    @Query("DELETE FROM pinned_folders WHERE path = :path")
     suspend fun deleteByPath(path: String)
 }

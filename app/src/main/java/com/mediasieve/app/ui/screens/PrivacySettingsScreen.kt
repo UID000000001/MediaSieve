@@ -1,9 +1,14 @@
 package com.mediasieve.app.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,18 +16,27 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhonelinkLock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,38 +57,53 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.mediasieve.app.data.model.ConflictPolicy
 import com.mediasieve.app.data.prefs.AppSettings
-import com.mediasieve.app.ui.theme.MintPrimary
-import com.mediasieve.app.ui.theme.ObsidianBg
+import com.mediasieve.app.ui.theme.LocalAppVisualContext
 import com.mediasieve.app.ui.theme.RoseDanger
-import com.mediasieve.app.ui.theme.SurfaceCard
-import com.mediasieve.app.ui.theme.SurfaceElevated
-import com.mediasieve.app.ui.theme.TextSecondary
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PrivacySettingsScreen(
     settings: AppSettings,
     canUseBiometrics: Boolean,
+    deviceHasLockScreen: Boolean,
+    latestGeneratedRecoveryCode: String?,
     onBack: () -> Unit,
+    onNavigateAppearance: () -> Unit,
     onSetPin: (String) -> Unit,
     onClearPin: () -> Unit,
     onSetBiometric: (Boolean) -> Unit,
     onSetAppLockOnLaunch: (Boolean) -> Unit,
     onSetProtectPrivateCategories: (Boolean) -> Unit,
+    onSetAllowDeviceCredentialRecovery: (Boolean) -> Unit,
+    onSaveSecurityQuestion: (String, String) -> Unit,
+    onClearSecurityQuestion: () -> Unit,
+    onGenerateRecoveryCode: () -> Unit,
+    onDismissGeneratedRecoveryCode: () -> Unit,
+    onClearRecoveryCode: () -> Unit,
     onSetFlagSecure: (Boolean) -> Unit,
     onSetDefaultDiscreetBlur: (Boolean) -> Unit,
     onSetDisguisePrivateNames: (Boolean) -> Unit,
     onSetHidePrivateInDiscreet: (Boolean) -> Unit,
     onSetConflictPolicy: (ConflictPolicy) -> Unit,
     onSetCopyMode: (Boolean) -> Unit,
-    onSetFourWayGesture: (Boolean) -> Unit
+    onSetFourWayGesture: (Boolean) -> Unit,
+    onNotifyCopied: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val visual = LocalAppVisualContext.current
+
     var showPinDialog by remember { mutableStateOf(false) }
+    var showSecurityQuestionDialog by remember { mutableStateOf(false) }
 
     if (showPinDialog) {
         SetPinDialog(
@@ -87,11 +116,80 @@ fun PrivacySettingsScreen(
         )
     }
 
+    if (showSecurityQuestionDialog) {
+        SecurityQuestionDialog(
+            initialQuestion = settings.securityQuestion,
+            onConfirm = { q, a ->
+                onSaveSecurityQuestion(q, a)
+                showSecurityQuestionDialog = false
+            },
+            onDismiss = { showSecurityQuestionDialog = false }
+        )
+    }
+
+    if (latestGeneratedRecoveryCode != null) {
+        AlertDialog(
+            onDismissRequest = onDismissGeneratedRecoveryCode,
+            containerColor = colors.surface.copy(alpha = 0.98f),
+            title = { Text("请妥善保存备用恢复码") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "这是你专属的 12 位一次性/备用恢复码（仅此次明文展示，应用内只保存加密哈希）。忘记密码时输入此码即可直接重置密码且不丢任何数据：",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.primaryContainer)
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = latestGeneratedRecoveryCode,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onPrimaryContainer
+                        )
+                        IconButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("MediaSieveRecoveryCode", latestGeneratedRecoveryCode))
+                                onNotifyCopied("已复制恢复码到剪贴板")
+                            }
+                        ) {
+                            Icon(
+                                Icons.Rounded.ContentCopy,
+                                contentDescription = "复制恢复码",
+                                tint = colors.primary
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = onDismissGeneratedRecoveryCode) {
+                    Text("我已保存")
+                }
+            }
+        )
+    }
+
+    val enabledRecoveryLabels = buildList {
+        if (settings.allowDeviceCredentialRecovery && deviceHasLockScreen) add("系统锁屏")
+        if (settings.hasSecurityQuestion) add("密保问题")
+        if (settings.hasRecoveryCode) add("备用恢复码")
+    }
+
     Scaffold(
-        containerColor = ObsidianBg,
+        containerColor = visual.scaffoldContainerColor(),
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = ObsidianBg),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = visual.topBarContainerColor()),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
@@ -101,9 +199,9 @@ fun PrivacySettingsScreen(
                     Column {
                         Text("隐私保护与整理设置", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "密码锁 · 防社死模糊 · 后台防偷窥 · 文件策略",
+                            "密码锁 · 双重找回 · 防社死 · 外观与文件策略",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
+                            color = colors.onSurfaceVariant
                         )
                     }
                 }
@@ -117,6 +215,40 @@ fun PrivacySettingsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Quick link to Appearance & Custom Background Studio
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(colors.surface)
+                        .clickable(onClick = onNavigateAppearance)
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Palette,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("外观、浅深色模式与自定义背景", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "切换白天/夜间主题、设置壁纸并自动取色与自适应对比度",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = colors.onSurfaceVariant
+                    )
+                }
+            }
+
             // Section 1: PIN & Biometric Lock
             item {
                 SettingsCard(title = "隐私密码与生物识别锁") {
@@ -164,7 +296,142 @@ fun PrivacySettingsScreen(
                 }
             }
 
-            // Section 2: Anti-Embarrassment / Discreet Mode
+            // Section 2: Dual-Method Forgot PIN Recovery (Both configurable, either unlocks!)
+            item {
+                SettingsCard(title = "忘记密码找回（可同时配置，完成任一均可找回）") {
+                    Text(
+                        text = if (enabledRecoveryLabels.isEmpty()) {
+                            "尚未启用任何找回方式。强烈建议同时开启下方多种方式，避免忘密码后需要清除应用数据。"
+                        } else {
+                            "当前已启用 ${enabledRecoveryLabels.size} 种找回方式：${enabledRecoveryLabels.joinToString(" + ")}。忘密码时通过任意一种验证即可直接重置密码，所有分类与数据完整保留。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (enabledRecoveryLabels.isEmpty()) RoseDanger else colors.primary
+                    )
+
+                    // Method 1: Android System Device Credential
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.surfaceVariant)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Rounded.PhonelinkLock,
+                                    contentDescription = null,
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("方式一：手机系统锁屏验证重置", style = MaterialTheme.typography.titleMedium)
+                            }
+                            Text(
+                                text = if (deviceHasLockScreen) {
+                                    "忘密码时用手机锁屏密码、图案、指纹或面部验证即可重置"
+                                } else {
+                                    "当前手机未设置系统锁屏密码，请先在系统设置开启或使用方式二"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.allowDeviceCredentialRecovery && deviceHasLockScreen,
+                            enabled = deviceHasLockScreen,
+                            onCheckedChange = onSetAllowDeviceCredentialRecovery
+                        )
+                    }
+
+                    HorizontalDivider(color = colors.outlineVariant)
+
+                    // Method 2A: Security Question
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.HelpOutline,
+                                contentDescription = null,
+                                tint = colors.primary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("方式二（A）：自定义密保问题", style = MaterialTheme.typography.titleMedium)
+                        }
+                        Text(
+                            text = if (settings.hasSecurityQuestion) {
+                                "已设置问题：「${settings.securityQuestion}」（答案已加盐哈希存储）"
+                            } else {
+                                "未设置。可与方式一同时生效，忘密码时答对即可重置。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { showSecurityQuestionDialog = true },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (settings.hasSecurityQuestion) "修改密保问题" else "设置密保问题")
+                            }
+                            if (settings.hasSecurityQuestion) {
+                                TextButton(
+                                    onClick = onClearSecurityQuestion,
+                                    colors = ButtonDefaults.textButtonColors(contentColor = RoseDanger)
+                                ) {
+                                    Text("清除")
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = colors.outlineVariant)
+
+                    // Method 2B: 12-char Backup Recovery Code
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Rounded.Key,
+                                contentDescription = null,
+                                tint = colors.primary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("方式二（B）：12 位备用恢复码", style = MaterialTheme.typography.titleMedium)
+                        }
+                        Text(
+                            text = if (settings.hasRecoveryCode) {
+                                "已生成并启用恢复码（重新生成会使旧恢复码失效）"
+                            } else {
+                                "可生成一个离线 12 位恢复码记在备忘录，作为最后一道保险。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = onGenerateRecoveryCode,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (settings.hasRecoveryCode) "重新生成恢复码" else "生成 12 位恢复码")
+                            }
+                            if (settings.hasRecoveryCode) {
+                                TextButton(
+                                    onClick = onClearRecoveryCode,
+                                    colors = ButtonDefaults.textButtonColors(contentColor = RoseDanger)
+                                ) {
+                                    Text("清除")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Section 3: Anti-Embarrassment / Discreet Mode
             item {
                 SettingsCard(title = "防社死与屏幕保护") {
                     SettingsSwitchRow(
@@ -194,7 +461,7 @@ fun PrivacySettingsScreen(
                 }
             }
 
-            // Section 3: File Operation & Triage Behavior
+            // Section 4: File Operation & Triage Behavior
             item {
                 SettingsCard(title = "整理与手势行为") {
                     SettingsSwitchRow(
@@ -218,8 +485,8 @@ fun PrivacySettingsScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(
-                                    if (settings.conflictPolicy == policy) MintPrimary.copy(alpha = 0.12f)
-                                    else SurfaceElevated
+                                    if (settings.conflictPolicy == policy) colors.primaryContainer.copy(alpha = 0.55f)
+                                    else colors.surfaceVariant
                                 )
                                 .clickable { onSetConflictPolicy(policy) }
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -231,8 +498,8 @@ fun PrivacySettingsScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Column {
-                                Text(policy.displayName, style = MaterialTheme.typography.bodyMedium)
-                                Text(policy.description, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                Text(policy.displayName, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+                                Text(policy.description, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                             }
                         }
                     }
@@ -249,8 +516,9 @@ private fun SettingsCard(
     title: String,
     content: @Composable () -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
     Card(
-        colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
         shape = RoundedCornerShape(16.dp)
     ) {
         Column(
@@ -259,7 +527,7 @@ private fun SettingsCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = MintPrimary)
+            Text(title, style = MaterialTheme.typography.titleMedium, color = colors.primary)
             content()
         }
     }
@@ -273,6 +541,7 @@ private fun SettingsSwitchRow(
     enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -282,12 +551,12 @@ private fun SettingsSwitchRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (enabled) MaterialTheme.colorScheme.onSurface else TextSecondary
+                color = if (enabled) colors.onSurface else colors.onSurfaceVariant
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary
+                color = colors.onSurfaceVariant
             )
         }
         Switch(
@@ -304,13 +573,14 @@ private fun SetPinDialog(
     onConfirmPin: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
     var pin1 by remember { mutableStateOf("") }
     var pin2 by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SurfaceCard,
+        containerColor = colors.surface.copy(alpha = 0.98f),
         title = { Text(if (isChanging) "修改 4 位隐私密码" else "设置 4 位隐私密码") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -347,6 +617,85 @@ private fun SetPinDialog(
                     }
                 }
             ) { Text("保存密码") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SecurityQuestionDialog(
+    initialQuestion: String,
+    onConfirm: (String, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val suggestions = listOf(
+        "我最喜欢的动漫角色是？",
+        "我第一部手机的品牌？",
+        "我最常去的城市是？",
+        "我的宠物或昵称叫什么？"
+    )
+    var question by remember { mutableStateOf(initialQuestion) }
+    var answer by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface.copy(alpha = 0.98f),
+        title = { Text("设置自定义密保问题") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("可点选常用问题或自行输入：", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    suggestions.forEach { preset ->
+                        FilterChip(
+                            selected = question == preset,
+                            onClick = { question = preset },
+                            label = { Text(preset, fontSize = 11.sp) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = question,
+                    onValueChange = {
+                        question = it
+                        error = null
+                    },
+                    label = { Text("密保问题") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = answer,
+                    onValueChange = {
+                        answer = it
+                        error = null
+                    },
+                    label = { Text("密保答案（不区分大小写）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                error?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = RoseDanger)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    when {
+                        question.isBlank() -> error = "请输入密保问题"
+                        answer.trim().isEmpty() -> error = "请输入密保答案"
+                        else -> onConfirm(question.trim(), answer.trim())
+                    }
+                }
+            ) { Text("保存密保") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }

@@ -55,8 +55,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.compose.material3.MaterialTheme
 import com.mediasieve.app.data.model.MediaItem
-import com.mediasieve.app.ui.theme.MintPrimary
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -224,7 +224,7 @@ fun VideoTriagePlayer(
                     Icon(
                         imageVector = Icons.Rounded.Forward30,
                         contentDescription = "快进30秒",
-                        tint = MintPrimary,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -261,8 +261,8 @@ fun VideoTriagePlayer(
                         exoPlayer.seekTo((fraction * durationMs).toLong())
                     },
                     colors = SliderDefaults.colors(
-                        thumbColor = MintPrimary,
-                        activeTrackColor = MintPrimary,
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
                         inactiveTrackColor = Color(0x44FFFFFF)
                     ),
                     modifier = Modifier.fillMaxWidth()

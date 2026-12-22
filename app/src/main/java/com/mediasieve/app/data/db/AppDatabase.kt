@@ -5,6 +5,8 @@ import android.os.Environment
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.mediasieve.app.data.model.SwipeDirection
 import java.io.File
 
@@ -14,9 +16,10 @@ import java.io.File
         AiAnalysisEntity::class,
         TrashEntity::class,
         OperationEntity::class,
-        RecentFolderEntity::class
+        RecentFolderEntity::class,
+        PinnedFolderEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -25,10 +28,28 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun trashDao(): TrashDao
     abstract fun operationDao(): OperationDao
     abstract fun recentFolderDao(): RecentFolderDao
+    abstract fun pinnedFolderDao(): PinnedFolderDao
 
     companion object {
         @Volatile
         private var INSTANCE: AppDatabase? = null
+
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pinned_folders` (
+                        `path` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `includeSubfolders` INTEGER NOT NULL,
+                        `pinnedAtMs` INTEGER NOT NULL,
+                        `sortOrder` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`path`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
 
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -36,7 +57,11 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "mediasieve.db"
-                ).fallbackToDestructiveMigration().build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .fallbackToDestructiveMigration()
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
 

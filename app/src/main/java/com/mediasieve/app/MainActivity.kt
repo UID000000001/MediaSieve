@@ -1,13 +1,16 @@
 package com.mediasieve.app
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,7 +20,6 @@ import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -25,14 +27,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.mediasieve.app.ui.components.PinLockOverlay
+import com.mediasieve.app.ui.screens.AppearanceScreen
 import com.mediasieve.app.ui.screens.CategoriesScreen
 import com.mediasieve.app.ui.screens.HistoryScreen
 import com.mediasieve.app.ui.screens.HomeScreen
@@ -40,6 +46,7 @@ import com.mediasieve.app.ui.screens.OrganizerGridScreen
 import com.mediasieve.app.ui.screens.PrivacySettingsScreen
 import com.mediasieve.app.ui.screens.TrashScreen
 import com.mediasieve.app.ui.screens.TriageScreen
+import com.mediasieve.app.ui.theme.GlobalBackgroundCanvas
 import com.mediasieve.app.ui.theme.MediaSieveTheme
 import com.mediasieve.app.ui.viewmodel.MainViewModel
 
@@ -51,6 +58,7 @@ private object Routes {
     const val TRASH = "trash"
     const val HISTORY = "history"
     const val PRIVACY = "privacy"
+    const val APPEARANCE = "appearance"
 }
 
 class MainActivity : FragmentActivity() {
@@ -63,12 +71,31 @@ class MainActivity : FragmentActivity() {
         viewModel.refreshStoragePermission()
     }
 
+    private val backgroundImagePicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importBackgroundFromUri(uri)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         setContent {
             val settings by viewModel.settings.collectAsState()
+            var resolvedDark by remember { mutableStateOf(true) }
+
+            // Dynamically adapt system status/nav bar icon contrast for Light vs Dark mode
+            LaunchedEffect(resolvedDark) {
+                val style = if (resolvedDark) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
 
             // Dynamically apply FLAG_SECURE when user toggles anti-screenshot / recents hiding
             LaunchedEffect(settings.flagSecureEnabled) {
@@ -79,13 +106,23 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            MediaSieveTheme {
-                MediaSieveRoot(
-                    viewModel = viewModel,
-                    canUseBiometrics = canAuthenticateBiometrically(),
-                    onRequestStoragePermission = { requestStorageAccess() },
-                    onTriggerBiometric = { title -> showBiometricPrompt(title) }
-                )
+            MediaSieveTheme(
+                settings = settings,
+                onResolvedDarkMode = { resolvedDark = it }
+            ) {
+                GlobalBackgroundCanvas {
+                    MediaSieveRoot(
+                        viewModel = viewModel,
+                        canUseBiometrics = canAuthenticateBiometrically(),
+                        deviceHasLockScreen = isDeviceSecure(),
+                        onRequestStoragePermission = { requestStorageAccess() },
+                        onPickBackgroundImage = {
+                            backgroundImagePicker.launch(arrayOf("image/*"))
+                        },
+                        onTriggerBiometric = { title -> showBiometricPrompt(title) },
+                        onTriggerDeviceCredentialRecovery = { showDeviceCredentialRecoveryPrompt() }
+                    )
+                }
             }
         }
     }
@@ -120,6 +157,11 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun isDeviceSecure(): Boolean {
+        val km = getSystemService(KeyguardManager::class.java)
+        return km?.isDeviceSecure == true
+    }
+
     private fun canAuthenticateBiometrically(): Boolean {
         val manager = BiometricManager.from(this)
         val result = manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK)
@@ -145,14 +187,63 @@ class MainActivity : FragmentActivity() {
             .build()
         prompt.authenticate(info)
     }
+
+    /**
+     * Launches Android native system lock-screen verification (PIN / Pattern / Password / Biometric)
+     * to reset a forgotten MediaSieve app PIN without wiping any user data.
+     */
+    @Suppress("DEPRECATION")
+    private fun showDeviceCredentialRecoveryPrompt() {
+        if (!isDeviceSecure()) {
+            viewModel.showMessage("当前手机未开启系统锁屏密码，请使用密保问题或备用恢复码")
+            return
+        }
+        val executor = ContextCompat.getMainExecutor(this)
+        val prompt = BiometricPrompt(
+            this,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    viewModel.onDeviceCredentialRecoverySucceeded()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                        errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON
+                    ) {
+                        viewModel.showMessage("系统验证未完成：$errString")
+                    }
+                }
+            }
+        )
+        val builder = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("验证手机锁屏以重置隐私密码")
+            .setSubtitle("请使用本机锁屏密码、图案、指纹或面部验证身份")
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+        } else {
+            builder.setDeviceCredentialAllowed(true)
+        }
+        runCatching { prompt.authenticate(builder.build()) }.onFailure {
+            viewModel.showMessage("无法调起系统锁屏验证，请改用密保问题或恢复码")
+        }
+    }
 }
 
 @Composable
 private fun MediaSieveRoot(
     viewModel: MainViewModel,
     canUseBiometrics: Boolean,
+    deviceHasLockScreen: Boolean,
     onRequestStoragePermission: () -> Unit,
-    onTriggerBiometric: (String) -> Unit
+    onPickBackgroundImage: () -> Unit,
+    onTriggerBiometric: (String) -> Unit,
+    onTriggerDeviceCredentialRecovery: () -> Unit
 ) {
     val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsState()
@@ -164,6 +255,7 @@ private fun MediaSieveRoot(
     val trashEntries by viewModel.trashEntries.collectAsState()
     val operationHistory by viewModel.operationHistory.collectAsState()
     val recentFolders by viewModel.recentFolders.collectAsState()
+    val pinnedFolders by viewModel.pinnedFolders.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -178,9 +270,13 @@ private fun MediaSieveRoot(
     val undoableCount = remember(operationHistory) {
         operationHistory.count { !it.undone }
     }
+    val isCurrentFolderPinned = remember(uiState.currentFolderPath, pinnedFolders) {
+        uiState.currentFolderPath != null && pinnedFolders.any { it.path == uiState.currentFolderPath }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
+            containerColor = Color.Transparent,
             snackbarHost = {
                 SnackbarHost(
                     hostState = snackbarHostState,
@@ -197,6 +293,8 @@ private fun MediaSieveRoot(
                         hasStoragePermission = uiState.hasStoragePermission,
                         quickFolders = uiState.quickFolders,
                         isDiscoveringFolders = uiState.isDiscoveringFolders,
+                        pinnedFolders = pinnedFolders,
+                        pinnedFolderCounts = uiState.pinnedFolderCounts,
                         recentFolders = recentFolders,
                         categories = categories,
                         trashEntries = trashEntries,
@@ -207,14 +305,18 @@ private fun MediaSieveRoot(
                         onRequestPermission = onRequestStoragePermission,
                         onRefreshFolders = viewModel::discoverQuickFolders,
                         onToggleDiscreetMode = viewModel::toggleDiscreetMode,
+                        onQuickToggleDayNight = viewModel::quickToggleDayNight,
                         onOpenFolder = { path, recursive ->
                             viewModel.openFolder(path, recursive)
                             navController.navigate(Routes.ORGANIZER)
                         },
+                        onPinFolder = { path, recursive -> viewModel.pinFolder(path, recursive) },
+                        onUnpinFolder = viewModel::unpinFolder,
                         onNavigateCategories = { navController.navigate(Routes.CATEGORIES) },
                         onNavigateTrash = { navController.navigate(Routes.TRASH) },
                         onNavigateHistory = { navController.navigate(Routes.HISTORY) },
                         onNavigatePrivacy = { navController.navigate(Routes.PRIVACY) },
+                        onNavigateAppearance = { navController.navigate(Routes.APPEARANCE) },
                         onListChildren = viewModel::listDirectoryChildren,
                         onCreateSubfolder = viewModel::createSubfolder
                     )
@@ -226,10 +328,16 @@ private fun MediaSieveRoot(
                         filteredItems = filteredItems,
                         bucketCounts = bucketCounts,
                         categories = visibleCategories,
+                        isCurrentFolderPinned = isCurrentFolderPinned,
                         isCopyMode = settings.copyInsteadOfMove,
                         disguisePrivateNames = settings.disguisePrivateNames,
                         storageRootPath = viewModel.storageRootPath(),
                         onBack = { navController.popBackStack() },
+                        onTogglePinCurrentFolder = {
+                            uiState.currentFolderPath?.let { path ->
+                                viewModel.togglePinFolder(path, uiState.includeSubfolders)
+                            }
+                        },
                         onOpenTriage = { startPath ->
                             if (startPath != null) {
                                 viewModel.openTriageAt(startPath)
@@ -326,31 +434,56 @@ private fun MediaSieveRoot(
                     PrivacySettingsScreen(
                         settings = settings,
                         canUseBiometrics = canUseBiometrics,
+                        deviceHasLockScreen = deviceHasLockScreen,
+                        latestGeneratedRecoveryCode = uiState.latestGeneratedRecoveryCode,
                         onBack = { navController.popBackStack() },
+                        onNavigateAppearance = { navController.navigate(Routes.APPEARANCE) },
                         onSetPin = viewModel::savePin,
                         onClearPin = viewModel::clearPin,
                         onSetBiometric = viewModel::setBiometricEnabled,
                         onSetAppLockOnLaunch = viewModel::setAppLockOnLaunch,
                         onSetProtectPrivateCategories = viewModel::setProtectPrivateCategories,
+                        onSetAllowDeviceCredentialRecovery = viewModel::setAllowDeviceCredentialRecovery,
+                        onSaveSecurityQuestion = viewModel::saveSecurityQuestion,
+                        onClearSecurityQuestion = viewModel::clearSecurityQuestion,
+                        onGenerateRecoveryCode = viewModel::generateNewRecoveryCode,
+                        onDismissGeneratedRecoveryCode = viewModel::dismissGeneratedRecoveryCode,
+                        onClearRecoveryCode = viewModel::clearRecoveryCode,
                         onSetFlagSecure = viewModel::setFlagSecureEnabled,
                         onSetDefaultDiscreetBlur = viewModel::setDefaultDiscreetBlur,
                         onSetDisguisePrivateNames = viewModel::setDisguisePrivateNames,
                         onSetHidePrivateInDiscreet = viewModel::setHidePrivateInDiscreet,
                         onSetConflictPolicy = viewModel::setConflictPolicy,
                         onSetCopyMode = viewModel::setCopyInsteadOfMove,
-                        onSetFourWayGesture = viewModel::setFourWayGestureMode
+                        onSetFourWayGesture = viewModel::setFourWayGestureMode,
+                        onNotifyCopied = viewModel::showMessage
+                    )
+                }
+
+                composable(Routes.APPEARANCE) {
+                    AppearanceScreen(
+                        settings = settings,
+                        isImportingBackground = uiState.isImportingBackground,
+                        onBack = { navController.popBackStack() },
+                        onSelectThemeMode = viewModel::setThemeMode,
+                        onSelectAccentColor = viewModel::setAccentColor,
+                        onPickBackgroundImage = onPickBackgroundImage,
+                        onClearBackground = viewModel::clearCustomBackground,
+                        onSetScrimAlpha = viewModel::setBackgroundScrimAlpha,
+                        onSetBlurDp = viewModel::setBackgroundBlurDp,
+                        onSetCardOpacity = viewModel::setCardOpacity
                     )
                 }
             }
         }
 
-        // Full-app PIN/Biometric Launch Lock OR On-Demand Private Unlock Gate
+        // Full-app PIN/Biometric Launch Lock OR On-Demand Private Unlock Gate with Dual Recovery
         val showLock = uiState.isAppLocked || uiState.unlockPromptTitle != null
         if (showLock && settings.hasPin) {
             val lockTitle = uiState.unlockPromptTitle ?: "媒筛隐私保护已锁定"
             val biometricAllowed = settings.biometricEnabled && canUseBiometrics
             LaunchedEffect(lockTitle, biometricAllowed) {
-                if (biometricAllowed) {
+                if (biometricAllowed && !uiState.isRecoveryResetStepOpen) {
                     onTriggerBiometric(lockTitle)
                 }
             }
@@ -358,8 +491,19 @@ private fun MediaSieveRoot(
                 title = lockTitle,
                 showBiometricButton = biometricAllowed,
                 allowCancel = !uiState.isAppLocked,
+                canRecoverViaDeviceCredential = settings.allowDeviceCredentialRecovery && deviceHasLockScreen,
+                hasSecurityQuestion = settings.hasSecurityQuestion,
+                securityQuestionText = settings.securityQuestion,
+                hasRecoveryCode = settings.hasRecoveryCode,
+                isRecoveryResetStepOpen = uiState.isRecoveryResetStepOpen,
                 onRequestBiometric = { onTriggerBiometric(lockTitle) },
                 onVerifyPin = viewModel::verifyPinAttempt,
+                onRequestDeviceCredentialRecovery = onTriggerDeviceCredentialRecovery,
+                onVerifySecurityAnswer = viewModel::verifySecurityAnswerForRecovery,
+                onVerifyRecoveryCode = viewModel::verifyRecoveryCodeForRecovery,
+                onCompleteRecoveryWithNewPin = viewModel::finishRecoveryWithNewPin,
+                onCompleteRecoveryByClearingPin = viewModel::finishRecoveryByClearingPin,
+                onDismissRecoveryResetStep = viewModel::dismissRecoveryResetStep,
                 onCancel = viewModel::cancelPinUnlock
             )
         }

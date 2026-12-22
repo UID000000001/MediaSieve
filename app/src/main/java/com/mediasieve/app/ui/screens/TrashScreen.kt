@@ -43,7 +43,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,12 +53,8 @@ import coil.request.videoFrameMillis
 import com.mediasieve.app.data.model.MediaItem
 import com.mediasieve.app.data.model.MediaType
 import com.mediasieve.app.data.model.TrashEntry
-import com.mediasieve.app.ui.theme.MintPrimary
-import com.mediasieve.app.ui.theme.ObsidianBg
+import com.mediasieve.app.ui.theme.LocalAppVisualContext
 import com.mediasieve.app.ui.theme.RoseDanger
-import com.mediasieve.app.ui.theme.SurfaceCard
-import com.mediasieve.app.ui.theme.SurfaceElevated
-import com.mediasieve.app.ui.theme.TextSecondary
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -74,6 +69,9 @@ fun TrashScreen(
     onEmptyTrash: () -> Unit
 ) {
     val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val visual = LocalAppVisualContext.current
+
     var showEmptyConfirm by remember { mutableStateOf(false) }
     var pendingSingleDelete by remember { mutableStateOf<TrashEntry?>(null) }
 
@@ -82,7 +80,7 @@ fun TrashScreen(
     if (showEmptyConfirm) {
         AlertDialog(
             onDismissRequest = { showEmptyConfirm = false },
-            containerColor = SurfaceCard,
+            containerColor = colors.surface.copy(alpha = 0.98f),
             title = { Text("彻底清空回收站？") },
             text = {
                 Text(
@@ -107,7 +105,7 @@ fun TrashScreen(
     pendingSingleDelete?.let { item ->
         AlertDialog(
             onDismissRequest = { pendingSingleDelete = null },
-            containerColor = SurfaceCard,
+            containerColor = colors.surface.copy(alpha = 0.98f),
             title = { Text("彻底删除此文件？") },
             text = { Text("「${item.fileName}」(${MediaItem.formatFileSize(item.sizeBytes)}) 将被永久删除且无法恢复。") },
             confirmButton = {
@@ -126,10 +124,10 @@ fun TrashScreen(
     }
 
     Scaffold(
-        containerColor = ObsidianBg,
+        containerColor = visual.scaffoldContainerColor(),
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = ObsidianBg),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = visual.topBarContainerColor()),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
@@ -142,14 +140,14 @@ fun TrashScreen(
                             if (entries.isEmpty()) "回收站为空"
                             else "${entries.size} 个文件 · 可释放 ${MediaItem.formatFileSize(totalBytes)}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
+                            color = colors.onSurfaceVariant
                         )
                     }
                 },
                 actions = {
                     if (entries.isNotEmpty()) {
                         TextButton(onClick = onRestoreAll) {
-                            Text("全部还原", color = MintPrimary)
+                            Text("全部还原", color = colors.primary)
                         }
                         IconButton(onClick = { showEmptyConfirm = true }) {
                             Icon(
@@ -177,14 +175,14 @@ fun TrashScreen(
                     Icon(
                         imageVector = Icons.Rounded.DeleteSweep,
                         contentDescription = null,
-                        tint = TextSecondary,
+                        tint = colors.onSurfaceVariant,
                         modifier = Modifier.size(48.dp)
                     )
                     Text("回收站空空如也", style = MaterialTheme.typography.titleMedium)
                     Text(
                         "整理时标记删除的文件会先暂存于此（含 .nomedia 隐藏）",
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
+                        color = colors.onSurfaceVariant
                     )
                 }
             }
@@ -226,7 +224,7 @@ fun TrashScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(SurfaceCard)
+                            .background(colors.surface)
                             .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -234,7 +232,7 @@ fun TrashScreen(
                             modifier = Modifier
                                 .size(58.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(SurfaceElevated),
+                                .background(colors.surfaceVariant),
                             contentAlignment = Alignment.Center
                         ) {
                             AsyncImage(
@@ -255,13 +253,13 @@ fun TrashScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(Color(0xE810141F)),
+                                        .background(colors.surfaceVariant.copy(alpha = 0.94f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         Icons.Rounded.VisibilityOff,
                                         contentDescription = null,
-                                        tint = TextSecondary,
+                                        tint = colors.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -274,13 +272,14 @@ fun TrashScreen(
                             Text(
                                 text = entry.fileName,
                                 style = MaterialTheme.typography.titleMedium,
+                                color = colors.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "原位置：${File(entry.originalPath).parent ?: entry.originalPath}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
+                                color = colors.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -295,7 +294,7 @@ fun TrashScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Restore,
                                 contentDescription = "还原",
-                                tint = MintPrimary
+                                tint = colors.primary
                             )
                         }
                         IconButton(onClick = { pendingSingleDelete = entry }) {

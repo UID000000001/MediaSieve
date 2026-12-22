@@ -1,6 +1,7 @@
 package com.mediasieve.app.ui.viewmodel
 
 import android.app.Application
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.util.DisplayMetrics
@@ -14,6 +15,7 @@ import com.mediasieve.app.data.db.AiAnalysisEntity
 import com.mediasieve.app.data.db.AppDatabase
 import com.mediasieve.app.data.db.CategoryEntity
 import com.mediasieve.app.data.db.OperationEntity
+import com.mediasieve.app.data.db.PinnedFolderEntity
 import com.mediasieve.app.data.db.RecentFolderEntity
 import com.mediasieve.app.data.db.TrashEntity
 import com.mediasieve.app.data.model.CategoryTarget
@@ -31,6 +33,8 @@ import com.mediasieve.app.data.storage.FileOpOutcome
 import com.mediasieve.app.data.storage.MediaMetadataExtractor
 import com.mediasieve.app.domain.FilterEngine
 import com.mediasieve.app.security.PinHasher
+import com.mediasieve.app.ui.theme.BackgroundImageManager
+import com.mediasieve.app.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -56,6 +60,7 @@ import java.util.UUID
 data class WorkspaceUiState(
     val hasStoragePermission: Boolean = false,
     val quickFolders: List<FolderSummary> = emptyList(),
+    val pinnedFolderCounts: Map<String, Int> = emptyMap(),
     val isDiscoveringFolders: Boolean = false,
     val currentFolderPath: String? = null,
     val currentFolderName: String = "",
@@ -77,6 +82,9 @@ data class WorkspaceUiState(
     val discreetMode: Boolean = false,
     val isAppLocked: Boolean = false,
     val unlockPromptTitle: String? = null,
+    val isRecoveryResetStepOpen: Boolean = false,
+    val latestGeneratedRecoveryCode: String? = null,
+    val isImportingBackground: Boolean = false,
     val snackbarMessage: String? = null
 )
 
@@ -110,6 +118,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val recentFolders: StateFlow<List<RecentFolderEntity>> = db.recentFolderDao().observeRecent()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val pinnedFolders: StateFlow<List<PinnedFolderEntity>> = db.pinnedFolderDao().observeAll()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val filteredItems: StateFlow<List<MediaItem>> = _uiState
@@ -148,6 +159,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             refreshStoragePermission()
         }
+        viewModelScope.launch {
+            pinnedFolders.collect { list ->
+                refreshPinnedFolderCounts(list)
+            }
+        }
     }
 
     private suspend fun seedDefaultCategoriesIfEmpty() = withContext(Dispatchers.IO) {
@@ -161,6 +177,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(hasStoragePermission = granted) }
         if (granted) {
             discoverQuickFolders()
+            viewModelScope.launch { refreshPinnedFolderCounts(pinnedFolders.value) }
         }
     }
 
@@ -178,12 +195,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val discovered = withContext(Dispatchers.IO) {
                 folderRepo.discoverQuickFolders()
             }
+            refreshPinnedFolderCounts(pinnedFolders.value)
             _uiState.update {
                 it.copy(
                     quickFolders = discovered,
                     isDiscoveringFolders = false
                 )
             }
+        }
+    }
+
+    private suspend fun refreshPinnedFolderCounts(pinned: List<PinnedFolderEntity>) {
+        if (pinned.isEmpty() || !checkHasAllFilesPermission()) return
+        val counts = withContext(Dispatchers.IO) {
+            pinned.associate { entity ->
+                val dir = File(entity.path)
+                val count = if (dir.exists() && dir.isDirectory) {
+                    if (entity.includeSubfolders) {
+                        folderRepo.collectMediaFiles(entity.path, includeSubfolders = true).size
+                    } else {
+                        folderRepo.countDirectMedia(dir)
+                    }
+                } else {
+                    0
+                }
+                entity.path to count
+            }
+        }
+        _uiState.update { it.copy(pinnedFolderCounts = counts) }
+    }
+
+    // ==================== Pinned Folders ====================
+
+    fun pinFolder(path: String, includeSubfolders: Boolean = false, customName: String? = null) {
+        val dir = File(path)
+        val displayName = customName?.takeIf { it.isNotBlank() } ?: dir.name.ifBlank { path }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val currentCount = db.pinnedFolderDao().getAll().size
+                db.pinnedFolderDao().upsert(
+                    PinnedFolderEntity(
+                        path = path,
+                        displayName = displayName,
+                        includeSubfolders = includeSubfolders,
+                        pinnedAtMs = System.currentTimeMillis(),
+                        sortOrder = currentCount
+                    )
+                )
+            }
+            showMessage("已将「$displayName」固定到首页")
+        }
+    }
+
+    fun unpinFolder(path: String) {
+        val displayName = File(path).name.ifBlank { path }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                db.pinnedFolderDao().deleteByPath(path)
+            }
+            showMessage("已取消固定「$displayName」")
+        }
+    }
+
+    fun togglePinFolder(path: String, includeSubfolders: Boolean = false) {
+        val alreadyPinned = pinnedFolders.value.any { it.path == path }
+        if (alreadyPinned) {
+            unpinFolder(path)
+        } else {
+            pinFolder(path, includeSubfolders)
         }
     }
 
@@ -861,12 +940,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ==================== Privacy / Security / Discreet Mode ====================
+    // ==================== Privacy, Security & Dual Forgot-PIN Recovery ====================
 
     fun toggleDiscreetMode() {
         val currentlyDiscreet = _uiState.value.discreetMode
         val prefs = settings.value
-        // Turning OFF discreet mode can be gated by PIN if PIN + private protection are enabled
         if (currentlyDiscreet && prefs.hasPin && prefs.protectPrivateCategories) {
             requestPinUnlock(title = "验证密码以关闭防社死模糊模式") {
                 _uiState.update { it.copy(discreetMode = false) }
@@ -889,12 +967,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun requestPinUnlock(title: String, onSuccess: () -> Unit) {
         pendingUnlockCallback = onSuccess
-        _uiState.update { it.copy(unlockPromptTitle = title) }
+        _uiState.update { it.copy(unlockPromptTitle = title, isRecoveryResetStepOpen = false) }
     }
 
     fun cancelPinUnlock() {
         pendingUnlockCallback = null
-        _uiState.update { it.copy(unlockPromptTitle = null) }
+        _uiState.update { it.copy(unlockPromptTitle = null, isRecoveryResetStepOpen = false) }
     }
 
     fun verifyPinAttempt(pin: String): Boolean {
@@ -909,14 +987,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onAuthenticationSucceeded() {
         val callback = pendingUnlockCallback
         pendingUnlockCallback = null
-        _uiState.update { it.copy(isAppLocked = false, unlockPromptTitle = null) }
+        _uiState.update {
+            it.copy(
+                isAppLocked = false,
+                unlockPromptTitle = null,
+                isRecoveryResetStepOpen = false
+            )
+        }
         callback?.invoke()
+    }
+
+    fun onDeviceCredentialRecoverySucceeded() {
+        _uiState.update { it.copy(isRecoveryResetStepOpen = true) }
+    }
+
+    fun verifySecurityAnswerForRecovery(answer: String): Boolean {
+        val prefs = settings.value
+        val ok = PinHasher.verifySecurityAnswer(answer, prefs.securityAnswerSalt, prefs.securityAnswerHash)
+        if (ok) {
+            _uiState.update { it.copy(isRecoveryResetStepOpen = true) }
+        }
+        return ok
+    }
+
+    fun verifyRecoveryCodeForRecovery(code: String): Boolean {
+        val prefs = settings.value
+        val ok = PinHasher.verifyRecoveryCode(code, prefs.recoveryCodeSalt, prefs.recoveryCodeHash)
+        if (ok) {
+            _uiState.update { it.copy(isRecoveryResetStepOpen = true) }
+        }
+        return ok
+    }
+
+    fun finishRecoveryWithNewPin(newPin: String) {
+        viewModelScope.launch {
+            settingsStore.setPin(newPin)
+            onAuthenticationSucceeded()
+            showMessage("密码已重置并解锁（所有数据已完整保留）")
+        }
+    }
+
+    fun finishRecoveryByClearingPin() {
+        viewModelScope.launch {
+            settingsStore.clearPin()
+            onAuthenticationSucceeded()
+            showMessage("已清除隐私密码并解锁（所有数据已完整保留）")
+        }
+    }
+
+    fun dismissRecoveryResetStep() {
+        _uiState.update { it.copy(isRecoveryResetStepOpen = false) }
     }
 
     fun savePin(pin: String) {
         viewModelScope.launch {
             settingsStore.setPin(pin)
-            showMessage("已启用隐私密码锁")
+            showMessage("已启用隐私密码锁（建议同时配置找回方式）")
         }
     }
 
@@ -924,6 +1050,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsStore.clearPin()
             showMessage("已清除隐私密码锁")
+        }
+    }
+
+    fun setAllowDeviceCredentialRecovery(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.setAllowDeviceCredentialRecovery(enabled) }
+    }
+
+    fun saveSecurityQuestion(question: String, answer: String) {
+        if (question.isBlank() || answer.isBlank()) return
+        viewModelScope.launch {
+            settingsStore.setSecurityQuestion(question, answer)
+            showMessage("已保存密保问题（答案已加盐哈希存储）")
+        }
+    }
+
+    fun clearSecurityQuestion() {
+        viewModelScope.launch {
+            settingsStore.clearSecurityQuestion()
+            showMessage("已清除密保问题")
+        }
+    }
+
+    fun generateNewRecoveryCode() {
+        viewModelScope.launch {
+            val plainCode = PinHasher.generateRecoveryCode()
+            settingsStore.saveGeneratedRecoveryCode(plainCode)
+            _uiState.update { it.copy(latestGeneratedRecoveryCode = plainCode) }
+            showMessage("已生成新的备用恢复码，请妥善保存")
+        }
+    }
+
+    fun dismissGeneratedRecoveryCode() {
+        _uiState.update { it.copy(latestGeneratedRecoveryCode = null) }
+    }
+
+    fun clearRecoveryCode() {
+        viewModelScope.launch {
+            settingsStore.clearRecoveryCode()
+            _uiState.update { it.copy(latestGeneratedRecoveryCode = null) }
+            showMessage("已清除备用恢复码")
         }
     }
 
@@ -965,6 +1131,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setFourWayGestureMode(enabled: Boolean) {
         viewModelScope.launch { settingsStore.setFourWayGestureMode(enabled) }
+    }
+
+    // ==================== Theme & Custom Background ====================
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch { settingsStore.setThemeMode(mode) }
+    }
+
+    fun quickToggleDayNight(currentlyDark: Boolean) {
+        val next = if (currentlyDark) ThemeMode.LIGHT else ThemeMode.DARK
+        viewModelScope.launch {
+            settingsStore.setThemeMode(next)
+            showMessage(if (next == ThemeMode.LIGHT) "已切换为浅色模式" else "已切换为深色模式")
+        }
+    }
+
+    fun setAccentColor(colorHex: Long, fromBackground: Boolean = false) {
+        viewModelScope.launch { settingsStore.setAccentColor(colorHex, fromBackground) }
+    }
+
+    fun importBackgroundFromUri(uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isImportingBackground = true) }
+            val result = withContext(Dispatchers.IO) {
+                BackgroundImageManager.importFromUri(app, uri)
+            }
+            _uiState.update { it.copy(isImportingBackground = false) }
+            if (result != null) {
+                settingsStore.saveCustomBackground(
+                    path = result.savedFilePath,
+                    isDark = result.isDarkBackground,
+                    extractedColors = result.extractedColors,
+                    autoAdoptAccent = true,
+                    autoAdaptThemeMode = true
+                )
+                val tone = if (result.isDarkBackground) "深色壁纸 → 已自动适配深色模式" else "浅色壁纸 → 已自动适配浅色模式"
+                showMessage("背景已应用：$tone，提取 ${result.extractedColors.size} 组主题色")
+            } else {
+                showMessage("读取背景图片失败，请换一张图片试试")
+            }
+        }
+    }
+
+    fun clearCustomBackground() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                BackgroundImageManager.clearSavedBackgrounds(app)
+            }
+            settingsStore.clearCustomBackground()
+            showMessage("已恢复纯色背景主题")
+        }
+    }
+
+    fun setBackgroundScrimAlpha(alpha: Float) {
+        viewModelScope.launch { settingsStore.setBackgroundScrimAlpha(alpha) }
+    }
+
+    fun setBackgroundBlurDp(blurDp: Float) {
+        viewModelScope.launch { settingsStore.setBackgroundBlurDp(blurDp) }
+    }
+
+    fun setCardOpacity(opacity: Float) {
+        viewModelScope.launch { settingsStore.setCardOpacity(opacity) }
     }
 
     fun clearOperationHistory() {

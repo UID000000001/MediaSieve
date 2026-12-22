@@ -19,10 +19,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,10 +46,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mediasieve.app.data.storage.DirectoryEntry
 import com.mediasieve.app.ui.theme.AmberAccent
-import com.mediasieve.app.ui.theme.MintPrimary
-import com.mediasieve.app.ui.theme.SurfaceCard
-import com.mediasieve.app.ui.theme.SurfaceElevated
-import com.mediasieve.app.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -56,14 +54,19 @@ fun FolderPickerDialog(
     title: String,
     initialPath: String,
     storageRootPath: String,
+    showPinToHomeOption: Boolean = false,
+    defaultPinToHome: Boolean = true,
     onListChildren: suspend (String, Boolean) -> List<DirectoryEntry>,
     onCreateSubfolder: suspend (String, String) -> File?,
-    onConfirmPath: (String) -> Unit,
+    onConfirmPath: (String) -> Unit = {},
+    onConfirmPathWithPin: ((String, Boolean) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val colors = MaterialTheme.colorScheme
     var currentPath by remember { mutableStateOf(initialPath) }
     var showHidden by remember { mutableStateOf(false) }
+    var pinToHome by remember { mutableStateOf(defaultPinToHome) }
     var entries by remember { mutableStateOf<List<DirectoryEntry>>(emptyList()) }
     var showNewFolderInput by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
@@ -80,7 +83,7 @@ fun FolderPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SurfaceCard,
+        containerColor = colors.surface.copy(alpha = 0.98f),
         title = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -95,7 +98,7 @@ fun FolderPickerDialog(
                     Icon(
                         imageVector = if (showHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
                         contentDescription = "显示/隐藏以点开头的目录",
-                        tint = if (showHidden) MintPrimary else TextSecondary
+                        tint = if (showHidden) colors.primary else colors.onSurfaceVariant
                     )
                 }
                 IconButton(
@@ -105,7 +108,7 @@ fun FolderPickerDialog(
                     Icon(
                         imageVector = Icons.Rounded.CreateNewFolder,
                         contentDescription = "新建子文件夹",
-                        tint = MintPrimary
+                        tint = colors.primary
                     )
                 }
             }
@@ -117,7 +120,7 @@ fun FolderPickerDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(SurfaceElevated)
+                        .background(colors.surfaceVariant)
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -134,13 +137,14 @@ fun FolderPickerDialog(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "返回上一级",
-                            tint = if (canGoUp) MintPrimary else TextSecondary
+                            tint = if (canGoUp) colors.primary else colors.onSurfaceVariant
                         )
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = currentPath.removePrefix(storageRootPath).ifBlank { "/内部存储" },
                         style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -187,14 +191,14 @@ fun FolderPickerDialog(
                     Text(
                         text = "当前目录下没有更多子文件夹",
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
+                        color = colors.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 20.dp)
                     )
                 } else {
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 320.dp),
+                            .heightIn(max = 280.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(entries, key = { it.path }) { entry ->
@@ -202,7 +206,7 @@ fun FolderPickerDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(SurfaceElevated)
+                                    .background(colors.surfaceVariant)
                                     .clickable { currentPath = entry.path }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -210,7 +214,7 @@ fun FolderPickerDialog(
                                 Icon(
                                     imageVector = Icons.Rounded.Folder,
                                     contentDescription = null,
-                                    tint = if (entry.hasNoMedia) AmberAccent else MintPrimary,
+                                    tint = if (entry.hasNoMedia) AmberAccent else colors.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
@@ -222,6 +226,7 @@ fun FolderPickerDialog(
                                         Text(
                                             text = entry.name,
                                             style = MaterialTheme.typography.bodyMedium,
+                                            color = colors.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -236,18 +241,56 @@ fun FolderPickerDialog(
                                     Text(
                                         text = "${entry.directMediaCount} 个媒体 · ${entry.childDirCount} 个子目录",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary
+                                        color = colors.onSurfaceVariant
                                     )
                                 }
                             }
                         }
                     }
                 }
+
+                if (showPinToHomeOption) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.primaryContainer.copy(alpha = 0.45f))
+                            .clickable { pinToHome = !pinToHome }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = pinToHome,
+                            onCheckedChange = { pinToHome = it }
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "同时固定到首页（常驻不顶走）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurface
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirmPath(currentPath) }) {
-                Text("选择此文件夹")
+            Button(
+                onClick = {
+                    if (onConfirmPathWithPin != null) {
+                        onConfirmPathWithPin(currentPath, showPinToHomeOption && pinToHome)
+                    } else {
+                        onConfirmPath(currentPath)
+                    }
+                }
+            ) {
+                Text(if (showPinToHomeOption && pinToHome) "固定并打开" else "选择此文件夹")
             }
         },
         dismissButton = {

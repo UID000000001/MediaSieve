@@ -57,12 +57,8 @@ import com.mediasieve.app.data.model.CategoryTarget
 import com.mediasieve.app.data.storage.DirectoryEntry
 import com.mediasieve.app.ui.components.CategoryEditorDialog
 import com.mediasieve.app.ui.theme.CategoryIcons
-import com.mediasieve.app.ui.theme.MintPrimary
-import com.mediasieve.app.ui.theme.ObsidianBg
+import com.mediasieve.app.ui.theme.LocalAppVisualContext
 import com.mediasieve.app.ui.theme.RoseDanger
-import com.mediasieve.app.ui.theme.SurfaceCard
-import com.mediasieve.app.ui.theme.SurfaceElevated
-import com.mediasieve.app.ui.theme.TextSecondary
 import com.mediasieve.app.ui.theme.VioletSecondary
 import java.io.File
 
@@ -82,6 +78,9 @@ fun CategoriesScreen(
     onListChildren: suspend (String, Boolean) -> List<DirectoryEntry>,
     onCreateSubfolder: suspend (String, String) -> File?
 ) {
+    val colors = MaterialTheme.colorScheme
+    val visual = LocalAppVisualContext.current
+
     var editingCategory by remember { mutableStateOf<CategoryTarget?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<CategoryTarget?>(null) }
@@ -111,7 +110,7 @@ fun CategoriesScreen(
     pendingDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
-            containerColor = SurfaceCard,
+            containerColor = colors.surface.copy(alpha = 0.98f),
             title = { Text("移除分类「${target.name}」？") },
             text = { Text("仅从快捷分类列表中移除，不会删除目标文件夹内已经整理好的任何图片或视频。") },
             confirmButton = {
@@ -130,10 +129,10 @@ fun CategoriesScreen(
     }
 
     Scaffold(
-        containerColor = ObsidianBg,
+        containerColor = visual.scaffoldContainerColor(),
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = ObsidianBg),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = visual.topBarContainerColor()),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
@@ -145,7 +144,7 @@ fun CategoriesScreen(
                         Text(
                             "自定义文件夹、.nomedia 防污染、私密锁与手势方向",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
+                            color = colors.onSurfaceVariant
                         )
                     }
                 }
@@ -154,8 +153,8 @@ fun CategoriesScreen(
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { showCreateDialog = true },
-                containerColor = MintPrimary,
-                contentColor = Color(0xFF06281C)
+                containerColor = colors.primary,
+                contentColor = colors.onPrimary
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = "新建分类")
             }
@@ -173,7 +172,7 @@ fun CategoriesScreen(
                 val shownName = cat.effectiveName(discreetMode, disguisePrivateNames)
 
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+                    colors = CardDefaults.cardColors(containerColor = colors.surface),
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Column(
@@ -206,6 +205,7 @@ fun CategoriesScreen(
                                     Text(
                                         text = shownName,
                                         style = MaterialTheme.typography.titleMedium,
+                                        color = colors.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -232,19 +232,18 @@ fun CategoriesScreen(
                                 Text(
                                     text = cat.targetPath.removePrefix(storageRootPath).ifBlank { cat.targetPath },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary,
+                                    color = colors.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
 
-                        // Instant .nomedia toggle row
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(SurfaceElevated)
+                                .background(colors.surfaceVariant)
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
@@ -253,7 +252,7 @@ fun CategoriesScreen(
                                 text = if (cat.createNoMedia) ".nomedia 已开启（系统相册隐藏）"
                                 else ".nomedia 关闭（系统相册可见）",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (cat.createNoMedia) MintPrimary else TextSecondary
+                                color = if (cat.createNoMedia) colors.primary else colors.onSurfaceVariant
                             )
                             Switch(
                                 checked = cat.createNoMedia,
@@ -261,7 +260,6 @@ fun CategoriesScreen(
                             )
                         }
 
-                        // Action bar: Open folder, Reorder, Edit, Delete
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -306,7 +304,7 @@ fun CategoriesScreen(
                                     Icon(
                                         Icons.Rounded.Edit,
                                         contentDescription = "编辑",
-                                        tint = MintPrimary,
+                                        tint = colors.primary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }

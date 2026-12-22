@@ -156,3 +156,12 @@ data class RecentFolderEntity(
     val lastOpenedMs: Long,
     val includeSubfolders: Boolean
 )
+
+@Entity(tableName = "pinned_folders")
+data class PinnedFolderEntity(
+    @PrimaryKey val path: String,
+    val displayName: String,
+    val includeSubfolders: Boolean,
+    val pinnedAtMs: Long,
+    val sortOrder: Int = 0
+)

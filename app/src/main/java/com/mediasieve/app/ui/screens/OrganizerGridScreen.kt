@@ -25,12 +25,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.StopCircle
@@ -76,13 +78,8 @@ import com.mediasieve.app.ui.components.CategoryPickerSheet
 import com.mediasieve.app.ui.components.FilterBottomSheet
 import com.mediasieve.app.ui.components.MediaGridTile
 import com.mediasieve.app.ui.theme.CategoryIcons
-import com.mediasieve.app.ui.theme.MintContainer
-import com.mediasieve.app.ui.theme.MintPrimary
-import com.mediasieve.app.ui.theme.ObsidianBg
+import com.mediasieve.app.ui.theme.LocalAppVisualContext
 import com.mediasieve.app.ui.theme.RoseDanger
-import com.mediasieve.app.ui.theme.SurfaceCard
-import com.mediasieve.app.ui.theme.SurfaceElevated
-import com.mediasieve.app.ui.theme.TextSecondary
 import com.mediasieve.app.ui.theme.VioletSecondary
 import com.mediasieve.app.ui.viewmodel.WorkspaceUiState
 import java.io.File
@@ -94,10 +91,12 @@ fun OrganizerGridScreen(
     filteredItems: List<MediaItem>,
     bucketCounts: Map<SmartBucket, Int>,
     categories: List<CategoryTarget>,
+    isCurrentFolderPinned: Boolean,
     isCopyMode: Boolean,
     disguisePrivateNames: Boolean,
     storageRootPath: String,
     onBack: () -> Unit,
+    onTogglePinCurrentFolder: () -> Unit,
     onOpenTriage: (String?) -> Unit,
     onSelectBucket: (SmartBucket?) -> Unit,
     onUpdateFilter: ((FilterState) -> FilterState) -> Unit,
@@ -118,6 +117,9 @@ fun OrganizerGridScreen(
     onListChildren: suspend (String, Boolean) -> List<DirectoryEntry>,
     onCreateSubfolder: suspend (String, String) -> File?
 ) {
+    val colors = MaterialTheme.colorScheme
+    val visual = LocalAppVisualContext.current
+
     var showFilterSheet by remember { mutableStateOf(false) }
     var showCategoryPicker by remember { mutableStateOf(false) }
     var showCreateCategory by remember { mutableStateOf(false) }
@@ -161,10 +163,12 @@ fun OrganizerGridScreen(
     }
 
     Scaffold(
-        containerColor = ObsidianBg,
+        containerColor = visual.scaffoldContainerColor(),
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = ObsidianBg),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = visual.topBarContainerColor()
+                ),
                 navigationIcon = {
                     IconButton(onClick = if (selectionMode) onClearSelection else onBack) {
                         Icon(
@@ -183,37 +187,44 @@ fun OrganizerGridScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "剩余 ${uiState.allItems.size} · 当前显示 ${filteredItems.size} · 本次已整理 ${uiState.sessionOrganizedCount}",
+                            text = "剩余 ${uiState.allItems.size} · 当前显示 ${filteredItems.size} · 已整理 ${uiState.sessionOrganizedCount}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
+                            color = colors.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
                 actions = {
+                    IconButton(onClick = onTogglePinCurrentFolder) {
+                        Icon(
+                            imageVector = if (isCurrentFolderPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                            contentDescription = if (isCurrentFolderPinned) "取消固定到首页" else "固定此文件夹到首页",
+                            tint = if (isCurrentFolderPinned) colors.primary else colors.onSurfaceVariant
+                        )
+                    }
                     IconButton(onClick = onUndoLast) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Undo,
                             contentDescription = "撤销上一步",
-                            tint = Color.White
+                            tint = colors.onSurface
                         )
                     }
                     IconButton(onClick = onToggleDiscreetMode) {
                         Icon(
                             imageVector = if (uiState.discreetMode) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                             contentDescription = "防社死模糊",
-                            tint = if (uiState.discreetMode) RoseDanger else TextSecondary
+                            tint = if (uiState.discreetMode) RoseDanger else colors.onSurfaceVariant
                         )
                     }
                     IconButton(onClick = { showFilterSheet = true }) {
                         BadgedBox(
                             badge = {
                                 if (uiState.filterState.activeFilterCount > 0) {
-                                    Badge(containerColor = MintPrimary) {
+                                    Badge(containerColor = colors.primary) {
                                         Text(
                                             text = uiState.filterState.activeFilterCount.toString(),
-                                            color = Color(0xFF06281C)
+                                            color = colors.onPrimary
                                         )
                                     }
                                 }
@@ -222,7 +233,7 @@ fun OrganizerGridScreen(
                             Icon(
                                 imageVector = Icons.Rounded.FilterList,
                                 contentDescription = "多维筛选",
-                                tint = if (uiState.filterState.activeFilterCount > 0) MintPrimary else Color.White
+                                tint = if (uiState.filterState.activeFilterCount > 0) colors.primary else colors.onSurface
                             )
                         }
                     }
@@ -232,7 +243,7 @@ fun OrganizerGridScreen(
         bottomBar = {
             if (selectionMode) {
                 Surface(
-                    color = SurfaceCard,
+                    color = colors.surface.copy(alpha = 0.96f),
                     tonalElevation = 8.dp
                 ) {
                     Column(
@@ -241,7 +252,6 @@ fun OrganizerGridScreen(
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Quick horizontal target chips for 1-tap batch move!
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(categories.take(6), key = { it.id }) { cat ->
                                 val color = Color(cat.colorHex)
@@ -329,19 +339,18 @@ fun OrganizerGridScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // Scanning / Batch / AI Progress Banner
             if (uiState.isScanning) {
                 ProgressStrip(
                     label = "正在极速扫描元数据与 EXIF (${uiState.scanDone}/${uiState.scanTotal})…",
                     progress = if (uiState.scanTotal > 0) uiState.scanDone.toFloat() / uiState.scanTotal else null,
-                    accent = MintPrimary
+                    accent = colors.primary
                 )
             }
             if (uiState.isBatchOperating) {
                 ProgressStrip(
                     label = "正在批量整理文件 (${uiState.batchDone}/${uiState.batchTotal})…",
                     progress = if (uiState.batchTotal > 0) uiState.batchDone.toFloat() / uiState.batchTotal else null,
-                    accent = MintPrimary
+                    accent = colors.primary
                 )
             }
             if (uiState.isAiScanning) {
@@ -378,7 +387,7 @@ fun OrganizerGridScreen(
                 }
             }
 
-            // Smart Bucket Strip (Auto-grouped by metadata + AI)
+            // Smart Bucket Strip
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -387,7 +396,7 @@ fun OrganizerGridScreen(
                     BucketPill(
                         label = "全部",
                         count = uiState.allItems.size,
-                        color = MintPrimary,
+                        color = colors.primary,
                         selected = uiState.filterState.selectedBucket == null,
                         onClick = { onSelectBucket(null) }
                     )
@@ -408,7 +417,7 @@ fun OrganizerGridScreen(
                 }
             }
 
-            // Dual-Mode Action Strip: Enter High-Speed Triage + On-Device AI Scan + Select All Filtered
+            // Action Strip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -460,8 +469,8 @@ fun OrganizerGridScreen(
                         onClick = onSelectAllFiltered,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = SurfaceElevated,
-                            contentColor = Color.White
+                            containerColor = colors.surfaceVariant,
+                            contentColor = colors.onSurface
                         ),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                     ) {
@@ -474,7 +483,6 @@ fun OrganizerGridScreen(
                 }
             }
 
-            // Active Filter Banner if filtered
             if (uiState.filterState.hasAnyFilter) {
                 Row(
                     modifier = Modifier
@@ -491,7 +499,7 @@ fun OrganizerGridScreen(
                             }
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MintPrimary
+                        color = colors.primary
                     )
                     TextButton(
                         onClick = onResetFilters,
@@ -502,7 +510,6 @@ fun OrganizerGridScreen(
                 }
             }
 
-            // Main Responsive Media Grid or Empty State
             if (filteredItems.isEmpty() && !uiState.isScanning) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
@@ -516,7 +523,7 @@ fun OrganizerGridScreen(
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = null,
-                            tint = MintPrimary,
+                            tint = colors.primary,
                             modifier = Modifier.size(52.dp)
                         )
                         Text(
@@ -530,7 +537,7 @@ fun OrganizerGridScreen(
                                 "你可以重置筛选条件查看剩余的 ${uiState.allItems.size} 个媒体文件。"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                            color = colors.onSurfaceVariant
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             if (uiState.filterState.hasAnyFilter) {
@@ -584,10 +591,11 @@ private fun BucketPill(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val scheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
-            .background(if (selected) color.copy(alpha = 0.22f) else SurfaceCard)
+            .background(if (selected) color.copy(alpha = 0.22f) else scheme.surface)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -601,13 +609,13 @@ private fun BucketPill(
         )
         Text(
             text = label,
-            color = if (selected) color else Color(0xFFE2E8F0),
+            color = if (selected) color else scheme.onSurface,
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
         )
         Text(
             text = count.toString(),
-            color = if (selected) color else TextSecondary,
+            color = if (selected) color else scheme.onSurfaceVariant,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold
         )
@@ -623,7 +631,7 @@ private fun ProgressStrip(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(SurfaceCard)
+            .background(MaterialTheme.colorScheme.surface)
             .padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = accent)

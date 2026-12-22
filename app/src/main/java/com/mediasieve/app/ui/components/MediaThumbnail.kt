@@ -40,8 +40,6 @@ import coil.request.ImageRequest
 import coil.request.videoFrameMillis
 import com.mediasieve.app.data.model.MediaItem
 import com.mediasieve.app.data.model.MediaType
-import com.mediasieve.app.ui.theme.MintPrimary
-import com.mediasieve.app.ui.theme.SurfaceElevated
 import java.io.File
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -56,16 +54,17 @@ fun MediaGridTile(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
     val bucketColor = Color(item.smartBucket.colorHex)
 
     Box(
         modifier = modifier
             .aspectRatio(1f)
             .clip(RoundedCornerShape(10.dp))
-            .background(SurfaceElevated)
+            .background(colors.surfaceVariant)
             .then(
                 if (isSelected) {
-                    Modifier.border(2.5.dp, MintPrimary, RoundedCornerShape(10.dp))
+                    Modifier.border(2.5.dp, colors.primary, RoundedCornerShape(10.dp))
                 } else {
                     Modifier
                 }
@@ -93,24 +92,24 @@ fun MediaGridTile(
                 .then(if (discreetMode) Modifier.blur(26.dp) else Modifier)
         )
 
-        // Anti-embarrassment opaque frosted privacy cover (also protects API 26-30 where blur is no-op)
+        // Anti-embarrassment opaque frosted privacy cover (protects API 26-30 as well)
         if (discreetMode) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xE810141F)),
+                    .background(colors.surfaceVariant.copy(alpha = 0.94f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.VisibilityOff,
                     contentDescription = "隐私遮罩",
-                    tint = Color(0xFF64748B),
+                    tint = colors.onSurfaceVariant,
                     modifier = Modifier.size(22.dp)
                 )
             }
         }
 
-        // Subtle bottom gradient for badge legibility
+        // Subtle bottom gradient for badge legibility over photos
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -127,7 +126,6 @@ fun MediaGridTile(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // SmartBucket mini tag
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -141,7 +139,7 @@ fun MediaGridTile(
                     )
                     Text(
                         text = item.smartBucket.shortName,
-                        color = Color(0xFFE2E8F0),
+                        color = Color(0xFFF1F5F9),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -149,7 +147,6 @@ fun MediaGridTile(
                     )
                 }
 
-                // Video duration or GIF badge or size
                 when (item.mediaType) {
                     MediaType.VIDEO -> {
                         Row(
@@ -190,7 +187,7 @@ fun MediaGridTile(
                     MediaType.IMAGE -> {
                         Text(
                             text = item.formattedSize,
-                            color = Color(0xFFCBD5E1),
+                            color = Color(0xFFE2E8F0),
                             fontSize = 9.sp
                         )
                     }
@@ -200,7 +197,7 @@ fun MediaGridTile(
 
         // Top-left AI indicator pill
         if (item.aiSignals != null) {
-            val tint = if (item.aiSignals.hasSensitiveHint) Color(0xFFFB7185) else Color(0xFFA78BFA)
+            val tint = if (item.aiSignals.hasSensitiveHint) Color(0xFFFB7185) else Color(0xFFC4B5FD)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -226,10 +223,10 @@ fun MediaGridTile(
                     .padding(6.dp)
                     .size(22.dp)
                     .clip(CircleShape)
-                    .background(if (isSelected) MintPrimary else Color(0x88000000))
+                    .background(if (isSelected) colors.primary else Color(0x88000000))
                     .border(
                         width = 1.5.dp,
-                        color = if (isSelected) MintPrimary else Color.White,
+                        color = if (isSelected) colors.primary else Color.White,
                         shape = CircleShape
                     ),
                 contentAlignment = Alignment.Center
@@ -238,7 +235,7 @@ fun MediaGridTile(
                     Icon(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = "已选中",
-                        tint = Color(0xFF06281C),
+                        tint = colors.onPrimary,
                         modifier = Modifier.size(14.dp)
                     )
                 }

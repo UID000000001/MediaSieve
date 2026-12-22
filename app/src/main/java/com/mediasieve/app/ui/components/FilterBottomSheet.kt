@@ -36,10 +36,6 @@ import com.mediasieve.app.data.model.MediaType
 import com.mediasieve.app.data.model.ResolutionTier
 import com.mediasieve.app.data.model.SortOption
 import com.mediasieve.app.data.model.VideoDurationBucket
-import com.mediasieve.app.ui.theme.MintContainer
-import com.mediasieve.app.ui.theme.MintPrimary
-import com.mediasieve.app.ui.theme.SurfaceCard
-import com.mediasieve.app.ui.theme.TextSecondary
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -51,11 +47,12 @@ fun FilterBottomSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val colors = MaterialTheme.colorScheme
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SurfaceCard
+        containerColor = colors.surface.copy(alpha = 0.98f)
     ) {
         Column(
             modifier = Modifier
@@ -83,7 +80,6 @@ fun FilterBottomSheet(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Keyword / Regex Search
                 OutlinedTextField(
                     value = filterState.searchQuery,
                     onValueChange = { q -> onUpdateFilter { it.copy(searchQuery = q) } },
@@ -93,7 +89,6 @@ fun FilterBottomSheet(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // Sort
                 FilterSectionTitle("排序方式")
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -108,9 +103,8 @@ fun FilterBottomSheet(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(color = colors.outlineVariant)
 
-                // Media type
                 FilterSectionTitle("媒体类型")
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -131,7 +125,6 @@ fun FilterBottomSheet(
                     }
                 }
 
-                // Orientation
                 FilterSectionTitle("画面方向比例")
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -156,7 +149,6 @@ fun FilterBottomSheet(
                     }
                 }
 
-                // Resolution Tier
                 FilterSectionTitle("分辨率画质（筛选壁纸/小图表情包利器）")
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -174,7 +166,6 @@ fun FilterBottomSheet(
                     }
                 }
 
-                // File size
                 FilterSectionTitle("文件体积")
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -192,7 +183,6 @@ fun FilterBottomSheet(
                     }
                 }
 
-                // Video duration
                 FilterSectionTitle("视频时长（快速区分短视频与 24 分钟番剧）")
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -210,7 +200,6 @@ fun FilterBottomSheet(
                     }
                 }
 
-                // EXIF Filter
                 FilterSectionTitle("相机 EXIF 元数据（区分真实照片与下载图）")
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -225,7 +214,6 @@ fun FilterBottomSheet(
                     }
                 }
 
-                // On-device ML Kit AI Signals
                 FilterSectionTitle("端侧 AI 特征筛选（需先运行 AI 扫描）")
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -262,7 +250,7 @@ private fun FilterSectionTitle(title: String) {
     Text(
         text = title,
         style = MaterialTheme.typography.labelMedium,
-        color = TextSecondary
+        color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 }
 
@@ -272,13 +260,14 @@ private fun StyledFilterChip(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
     FilterChip(
         selected = selected,
         onClick = onClick,
         label = { Text(label, style = MaterialTheme.typography.labelMedium) },
         colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = MintContainer,
-            selectedLabelColor = MintPrimary
+            selectedContainerColor = colors.primaryContainer,
+            selectedLabelColor = colors.onPrimaryContainer
         )
     )
 }

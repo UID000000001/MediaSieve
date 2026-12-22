@@ -13,8 +13,8 @@ android {
         applicationId = "com.mediasieve.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -78,6 +78,9 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
+    // Dynamic Palette Extraction for Custom Backgrounds
+    implementation("androidx.palette:palette-ktx:1.0.0")
+
     // Navigation
     implementation("androidx.navigation:navigation-compose:2.8.5")
 
@@ -85,7 +88,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
 
-    // Room Database (AI Cache, Categories, Trash, Operation History)
+    // Room Database (AI Cache, Categories, Trash, Operation History, Pinned Folders)
     val roomVersion = "2.6.1"
     implementation("androidx.room:room-runtime:$roomVersion")
     implementation("androidx.room:room-ktx:$roomVersion")
@@ -108,7 +111,7 @@ dependencies {
     // Media Metadata (EXIF)
     implementation("androidx.exifinterface:exifinterface:1.3.7")
 
-    // Security (Biometric Prompt)
+    // Security (Biometric + Device Credential Prompt)
     implementation("androidx.biometric:biometric:1.1.0")
 
     // On-device Offline ML Kit (Bundled Models)

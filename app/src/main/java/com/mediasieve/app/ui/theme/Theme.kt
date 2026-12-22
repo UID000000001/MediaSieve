@@ -1,55 +1,66 @@
 package com.mediasieve.app.ui.theme
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.mediasieve.app.data.prefs.AppSettings
+import java.io.File
 
-val ObsidianBg = Color(0xFF0F1117)
-val SurfaceCard = Color(0xFF171B24)
-val SurfaceElevated = Color(0xFF202634)
-val SurfaceOutline = Color(0xFF2D3548)
+// Semantic accent colors that stay legible across both Light and Dark themes
+val AmberAccent = Color(0xFFF59E0B)
+val RoseDanger = Color(0xFFF43F5E)
+val SkyInfo = Color(0xFF0EA5E9)
+val VioletSecondary = Color(0xFF8B5CF6)
 
-val MintPrimary = Color(0xFF34D399)
-val OnMintPrimary = Color(0xFF06281C)
-val MintContainer = Color(0xFF10382B)
+data class AppVisualContext(
+    val isDark: Boolean = true,
+    val hasCustomBackground: Boolean = false,
+    val customBackgroundPath: String = "",
+    val scrimTint: Color = Color(0xFF0F1117),
+    val scrimAlpha: Float = 0f,
+    val blurDp: Float = 0f,
+    val cardOpacity: Float = 1f
+) {
+    /**
+     * When a custom background is active, Scaffold containers become transparent so
+     * the global background image + adaptive scrim shine softly behind translucent cards!
+     */
+    @Composable
+    fun scaffoldContainerColor(): Color {
+        return if (hasCustomBackground) Color.Transparent else MaterialTheme.colorScheme.background
+    }
 
-val VioletSecondary = Color(0xFFA78BFA)
-val AmberAccent = Color(0xFFFBBF24)
-val RoseDanger = Color(0xFFFB7185)
-val SkyInfo = Color(0xFF38BDF8)
+    @Composable
+    fun topBarContainerColor(): Color {
+        return if (hasCustomBackground) {
+            MaterialTheme.colorScheme.surface.copy(alpha = (cardOpacity * 0.85f).coerceIn(0.45f, 0.90f))
+        } else {
+            MaterialTheme.colorScheme.background
+        }
+    }
+}
 
-val TextPrimary = Color(0xFFF1F5F9)
-val TextSecondary = Color(0xFF94A3B8)
-
-private val MediaSieveDarkScheme = darkColorScheme(
-    primary = MintPrimary,
-    onPrimary = OnMintPrimary,
-    primaryContainer = MintContainer,
-    onPrimaryContainer = Color(0xFFA7F3D0),
-    secondary = VioletSecondary,
-    onSecondary = Color(0xFF1E1038),
-    secondaryContainer = Color(0xFF2B2246),
-    onSecondaryContainer = Color(0xFFDDD6FE),
-    tertiary = AmberAccent,
-    onTertiary = Color(0xFF291B02),
-    background = ObsidianBg,
-    onBackground = TextPrimary,
-    surface = SurfaceCard,
-    onSurface = TextPrimary,
-    surfaceVariant = SurfaceElevated,
-    onSurfaceVariant = TextSecondary,
-    outline = SurfaceOutline,
-    outlineVariant = Color(0xFF222836),
-    error = RoseDanger,
-    onError = Color(0xFF2B070E),
-    errorContainer = Color(0xFF42121D),
-    onErrorContainer = Color(0xFFFFD9DF)
-)
+val LocalAppVisualContext = staticCompositionLocalOf { AppVisualContext() }
 
 private val MediaSieveTypography = Typography(
     headlineSmall = TextStyle(
@@ -91,10 +102,166 @@ private val MediaSieveTypography = Typography(
 )
 
 @Composable
-fun MediaSieveTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = MediaSieveDarkScheme,
-        typography = MediaSieveTypography,
-        content = content
+fun MediaSieveTheme(
+    settings: AppSettings = AppSettings(),
+    onResolvedDarkMode: (Boolean) -> Unit = {},
+    content: @Composable () -> Unit
+) {
+    val systemDark = isSystemInDarkTheme()
+    val hasValidBg = remember(settings.customBackgroundPath) {
+        settings.customBackgroundPath.isNotBlank() && File(settings.customBackgroundPath).exists()
+    }
+
+    val isDark = ThemeColorEngine.resolveDarkTheme(
+        mode = settings.themeMode,
+        systemInDarkTheme = systemDark,
+        hasCustomBackground = hasValidBg,
+        backgroundIsDark = settings.backgroundIsDark
     )
+    androidx.compose.runtime.LaunchedEffect(isDark) {
+        onResolvedDarkMode(isDark)
+    }
+
+    val seedHex = if (settings.useBackgroundAccent && hasValidBg && settings.backgroundExtractedColors.isNotEmpty()) {
+        settings.accentColorHex
+    } else {
+        settings.accentColorHex
+    }
+
+    val tokens = remember(
+        seedHex,
+        isDark,
+        hasValidBg,
+        settings.backgroundIsDark,
+        settings.backgroundScrimAlpha,
+        settings.cardOpacity
+    ) {
+        ThemeColorEngine.generateTokens(
+            seedColorArgb = seedHex,
+            isDark = isDark,
+            hasCustomBackground = hasValidBg,
+            backgroundIsDark = settings.backgroundIsDark,
+            baseScrimAlpha = settings.backgroundScrimAlpha,
+            cardOpacity = settings.cardOpacity
+        )
+    }
+
+    val colorScheme = remember(tokens) {
+        if (tokens.isDark) {
+            darkColorScheme(
+                primary = Color(tokens.primaryArgb),
+                onPrimary = Color(tokens.onPrimaryArgb),
+                primaryContainer = Color(tokens.primaryContainerArgb),
+                onPrimaryContainer = Color(tokens.onPrimaryContainerArgb),
+                secondary = Color(tokens.secondaryArgb),
+                onSecondary = Color(tokens.onSecondaryArgb),
+                secondaryContainer = Color(tokens.secondaryContainerArgb),
+                onSecondaryContainer = Color(tokens.onSecondaryContainerArgb),
+                tertiary = Color(tokens.tertiaryArgb),
+                onTertiary = Color(tokens.onTertiaryArgb),
+                background = Color(tokens.backgroundArgb),
+                onBackground = Color(tokens.onBackgroundArgb),
+                surface = Color(tokens.surfaceArgb),
+                onSurface = Color(tokens.onSurfaceArgb),
+                surfaceVariant = Color(tokens.surfaceVariantArgb),
+                onSurfaceVariant = Color(tokens.onSurfaceVariantArgb),
+                outline = Color(tokens.outlineArgb),
+                outlineVariant = Color(tokens.outlineVariantArgb),
+                error = Color(tokens.errorArgb),
+                onError = Color(tokens.onErrorArgb),
+                errorContainer = Color(tokens.errorContainerArgb),
+                onErrorContainer = Color(tokens.onErrorContainerArgb)
+            )
+        } else {
+            lightColorScheme(
+                primary = Color(tokens.primaryArgb),
+                onPrimary = Color(tokens.onPrimaryArgb),
+                primaryContainer = Color(tokens.primaryContainerArgb),
+                onPrimaryContainer = Color(tokens.onPrimaryContainerArgb),
+                secondary = Color(tokens.secondaryArgb),
+                onSecondary = Color(tokens.onSecondaryArgb),
+                secondaryContainer = Color(tokens.secondaryContainerArgb),
+                onSecondaryContainer = Color(tokens.onSecondaryContainerArgb),
+                tertiary = Color(tokens.tertiaryArgb),
+                onTertiary = Color(tokens.onTertiaryArgb),
+                background = Color(tokens.backgroundArgb),
+                onBackground = Color(tokens.onBackgroundArgb),
+                surface = Color(tokens.surfaceArgb),
+                onSurface = Color(tokens.onSurfaceArgb),
+                surfaceVariant = Color(tokens.surfaceVariantArgb),
+                onSurfaceVariant = Color(tokens.onSurfaceVariantArgb),
+                outline = Color(tokens.outlineArgb),
+                outlineVariant = Color(tokens.outlineVariantArgb),
+                error = Color(tokens.errorArgb),
+                onError = Color(tokens.onErrorArgb),
+                errorContainer = Color(tokens.errorContainerArgb),
+                onErrorContainer = Color(tokens.onErrorContainerArgb)
+            )
+        }
+    }
+
+    val visualContext = remember(
+        tokens,
+        hasValidBg,
+        settings.customBackgroundPath,
+        settings.backgroundBlurDp,
+        settings.cardOpacity
+    ) {
+        AppVisualContext(
+            isDark = tokens.isDark,
+            hasCustomBackground = hasValidBg,
+            customBackgroundPath = settings.customBackgroundPath,
+            scrimTint = Color(tokens.scrimTintArgb),
+            scrimAlpha = tokens.effectiveScrimAlpha,
+            blurDp = settings.backgroundBlurDp,
+            cardOpacity = settings.cardOpacity
+        )
+    }
+
+    CompositionLocalProvider(LocalAppVisualContext provides visualContext) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = MediaSieveTypography,
+            content = content
+        )
+    }
+}
+
+/**
+ * Renders the global custom background wallpaper + optional blur + adaptive
+ * Light/Dark contrast scrim behind all screens seamlessly.
+ */
+@Composable
+fun GlobalBackgroundCanvas(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val visual = LocalAppVisualContext.current
+    val context = LocalContext.current
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        if (visual.hasCustomBackground) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(File(visual.customBackgroundPath))
+                    .crossfade(true)
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (visual.blurDp > 0.5f) Modifier.blur(visual.blurDp.dp) else Modifier)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(visual.scrimTint.copy(alpha = visual.scrimAlpha))
+            )
+        }
+        content()
+    }
 }

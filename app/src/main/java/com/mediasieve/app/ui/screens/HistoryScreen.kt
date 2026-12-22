@@ -43,11 +43,8 @@ import com.mediasieve.app.data.model.MediaItem
 import com.mediasieve.app.data.model.OperationAction
 import com.mediasieve.app.data.model.OperationRecord
 import com.mediasieve.app.ui.theme.AmberAccent
-import com.mediasieve.app.ui.theme.MintPrimary
-import com.mediasieve.app.ui.theme.ObsidianBg
+import com.mediasieve.app.ui.theme.LocalAppVisualContext
 import com.mediasieve.app.ui.theme.RoseDanger
-import com.mediasieve.app.ui.theme.SurfaceCard
-import com.mediasieve.app.ui.theme.TextSecondary
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -72,6 +69,8 @@ fun HistoryScreen(
     onUndoBatch: (String) -> Unit,
     onClearHistory: () -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
+    val visual = LocalAppVisualContext.current
     val formatter = remember { SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()) }
 
     val batches = remember(records) {
@@ -93,10 +92,10 @@ fun HistoryScreen(
     }
 
     Scaffold(
-        containerColor = ObsidianBg,
+        containerColor = visual.scaffoldContainerColor(),
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = ObsidianBg),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = visual.topBarContainerColor()),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
@@ -108,14 +107,14 @@ fun HistoryScreen(
                         Text(
                             "支持一键将整批移动/复制/删除的文件原路还原",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
+                            color = colors.onSurfaceVariant
                         )
                     }
                 },
                 actions = {
                     if (batches.isNotEmpty()) {
                         TextButton(onClick = onClearHistory) {
-                            Text("清空记录", color = TextSecondary)
+                            Text("清空记录", color = colors.onSurfaceVariant)
                         }
                     }
                 }
@@ -136,11 +135,15 @@ fun HistoryScreen(
                     Icon(
                         imageVector = Icons.Rounded.History,
                         contentDescription = null,
-                        tint = TextSecondary,
+                        tint = colors.onSurfaceVariant,
                         modifier = Modifier.size(48.dp)
                     )
                     Text("暂无整理操作记录", style = MaterialTheme.typography.titleMedium)
-                    Text("整理后的每一次单张或批量操作都会安全记录在这里", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    Text(
+                        "整理后的每一次单张或批量操作都会安全记录在这里",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant
+                    )
                 }
             }
         } else {
@@ -153,7 +156,7 @@ fun HistoryScreen(
             ) {
                 items(batches, key = { it.batchId }) { batch ->
                     val (icon, tint) = when (batch.action) {
-                        OperationAction.MOVE -> Icons.AutoMirrored.Rounded.DriveFileMove to MintPrimary
+                        OperationAction.MOVE -> Icons.AutoMirrored.Rounded.DriveFileMove to colors.primary
                         OperationAction.COPY -> Icons.Rounded.FileCopy to AmberAccent
                         OperationAction.TRASH -> Icons.Rounded.DeleteOutline to RoseDanger
                     }
@@ -161,7 +164,7 @@ fun HistoryScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(SurfaceCard)
+                            .background(colors.surface)
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -179,20 +182,21 @@ fun HistoryScreen(
                             Text(
                                 text = "${batch.action.displayName} ${batch.count} 项 → 「${batch.categoryName}」",
                                 style = MaterialTheme.typography.titleMedium,
+                                color = colors.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "${batch.sampleFileName}${if (batch.count > 1) " 等 ${batch.count} 个文件" else ""}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
+                                color = colors.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "${formatter.format(Date(batch.timestampMs))} · ${MediaItem.formatFileSize(batch.totalBytes)}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
+                                color = colors.onSurfaceVariant
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
@@ -210,7 +214,7 @@ fun HistoryScreen(
                                 Text("撤销")
                             }
                         } else {
-                            Text("已撤销", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                            Text("已撤销", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                         }
                     }
                 }
