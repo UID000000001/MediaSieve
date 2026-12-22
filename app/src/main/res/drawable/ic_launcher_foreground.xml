@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Stylized Media Sieve Funnel + Layered Cards -->
+    <path
+        android:fillColor="#FF6EE7B7"
+        android:pathData="M28,31C28,28.8 29.8,27 32,27L76,27C78.2,27 80,28.8 80,31L80,35C80,36.4 79.4,37.7 78.4,38.6L61,54.2L61,76C61,77.6 59.8,79 58.2,79.3L50.2,81C48.2,81.4 46.5,79.9 46.5,77.9L46.5,54.2L29.6,38.6C28.6,37.7 28,36.4 28,35Z" />
+    <!-- Top Floating Media Tiles -->
+    <path
+        android:fillColor="#FFFBBF24"
+        android:pathData="M34,32L48,32L48,37L34,37Z" />
+    <path
+        android:fillColor="#FF818CF8"
+        android:pathData="M52,32L74,32L74,37L52,37Z" />
+    <!-- Play / Media Spark Accent -->
+    <path
+        android:fillColor="#FF0F1117"
+        android:pathData="M50,43L60,48.5L50,54Z" />
+</vector>

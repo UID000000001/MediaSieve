@@ -1,0 +1,1005 @@
+package com.mediasieve.app.ui.viewmodel
+
+import android.app.Application
+import android.os.Build
+import android.os.Environment
+import android.util.DisplayMetrics
+import android.view.WindowManager
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.mediasieve.app.MediaSieveApp
+import com.mediasieve.app.data.ai.DeviceDisplayProfile
+import com.mediasieve.app.data.ai.SmartClassifier
+import com.mediasieve.app.data.db.AiAnalysisEntity
+import com.mediasieve.app.data.db.AppDatabase
+import com.mediasieve.app.data.db.CategoryEntity
+import com.mediasieve.app.data.db.OperationEntity
+import com.mediasieve.app.data.db.RecentFolderEntity
+import com.mediasieve.app.data.db.TrashEntity
+import com.mediasieve.app.data.model.CategoryTarget
+import com.mediasieve.app.data.model.ConflictPolicy
+import com.mediasieve.app.data.model.FilterState
+import com.mediasieve.app.data.model.FolderSummary
+import com.mediasieve.app.data.model.MediaItem
+import com.mediasieve.app.data.model.OperationAction
+import com.mediasieve.app.data.model.OperationRecord
+import com.mediasieve.app.data.model.SmartBucket
+import com.mediasieve.app.data.model.TrashEntry
+import com.mediasieve.app.data.prefs.AppSettings
+import com.mediasieve.app.data.storage.DirectoryEntry
+import com.mediasieve.app.data.storage.FileOpOutcome
+import com.mediasieve.app.data.storage.MediaMetadataExtractor
+import com.mediasieve.app.domain.FilterEngine
+import com.mediasieve.app.security.PinHasher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
+
+data class WorkspaceUiState(
+    val hasStoragePermission: Boolean = false,
+    val quickFolders: List<FolderSummary> = emptyList(),
+    val isDiscoveringFolders: Boolean = false,
+    val currentFolderPath: String? = null,
+    val currentFolderName: String = "",
+    val includeSubfolders: Boolean = false,
+    val allItems: List<MediaItem> = emptyList(),
+    val isScanning: Boolean = false,
+    val scanDone: Int = 0,
+    val scanTotal: Int = 0,
+    val isAiScanning: Boolean = false,
+    val aiDone: Int = 0,
+    val aiTotal: Int = 0,
+    val isBatchOperating: Boolean = false,
+    val batchDone: Int = 0,
+    val batchTotal: Int = 0,
+    val filterState: FilterState = FilterState(),
+    val selectedPaths: Set<String> = emptySet(),
+    val triageIndex: Int = 0,
+    val sessionOrganizedCount: Int = 0,
+    val discreetMode: Boolean = false,
+    val isAppLocked: Boolean = false,
+    val unlockPromptTitle: String? = null,
+    val snackbarMessage: String? = null
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app: MediaSieveApp = application as MediaSieveApp
+    private val db = app.database
+    private val settingsStore = app.settingsStore
+    private val folderRepo = app.folderRepository
+    private val fileOps = app.fileOperationManager
+    private val aiAnalyzer = app.aiAnalyzer
+
+    private val displayProfile: DeviceDisplayProfile = resolveDisplayProfile(application)
+
+    private val _uiState = MutableStateFlow(WorkspaceUiState())
+    val uiState: StateFlow<WorkspaceUiState> = _uiState.asStateFlow()
+
+    val settings: StateFlow<AppSettings> = settingsStore.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+
+    val categories: StateFlow<List<CategoryTarget>> = db.categoryDao().observeAll()
+        .map { list -> list.map { it.toModel() } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val trashEntries: StateFlow<List<TrashEntry>> = db.trashDao().observeAll()
+        .map { list -> list.map { it.toModel() } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val operationHistory: StateFlow<List<OperationRecord>> = db.operationDao().observeRecent()
+        .map { list -> list.map { it.toModel() } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val recentFolders: StateFlow<List<RecentFolderEntity>> = db.recentFolderDao().observeRecent()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val filteredItems: StateFlow<List<MediaItem>> = _uiState
+        .map { state -> FilterEngine.apply(state.allItems, state.filterState) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val bucketCounts: StateFlow<Map<SmartBucket, Int>> = _uiState
+        .map { state -> FilterEngine.countBuckets(state.allItems) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    val visibleCategories: StateFlow<List<CategoryTarget>> = combine(
+        categories,
+        settings,
+        _uiState.map { it.discreetMode }
+    ) { cats, prefs, discreet ->
+        if (discreet && prefs.hidePrivateInDiscreet) {
+            cats.filterNot { it.isPrivate }
+        } else {
+            cats
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private var scanJob: Job? = null
+    private var aiScanJob: Job? = null
+    private var pendingUnlockCallback: (() -> Unit)? = null
+
+    init {
+        viewModelScope.launch {
+            seedDefaultCategoriesIfEmpty()
+            val initialSettings = settingsStore.settingsFlow.first()
+            _uiState.update {
+                it.copy(
+                    discreetMode = initialSettings.defaultDiscreetBlur,
+                    isAppLocked = initialSettings.hasPin && initialSettings.appLockOnLaunch
+                )
+            }
+            refreshStoragePermission()
+        }
+    }
+
+    private suspend fun seedDefaultCategoriesIfEmpty() = withContext(Dispatchers.IO) {
+        if (db.categoryDao().count() == 0) {
+            db.categoryDao().insertAll(AppDatabase.defaultCategories())
+        }
+    }
+
+    fun refreshStoragePermission() {
+        val granted = checkHasAllFilesPermission()
+        _uiState.update { it.copy(hasStoragePermission = granted) }
+        if (granted) {
+            discoverQuickFolders()
+        }
+    }
+
+    fun checkHasAllFilesPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            true
+        }
+    }
+
+    fun discoverQuickFolders() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDiscoveringFolders = true) }
+            val discovered = withContext(Dispatchers.IO) {
+                folderRepo.discoverQuickFolders()
+            }
+            _uiState.update {
+                it.copy(
+                    quickFolders = discovered,
+                    isDiscoveringFolders = false
+                )
+            }
+        }
+    }
+
+    suspend fun listDirectoryChildren(parentPath: String, showHidden: Boolean): List<DirectoryEntry> {
+        return withContext(Dispatchers.IO) {
+            folderRepo.listSubdirectories(parentPath, showHidden)
+        }
+    }
+
+    suspend fun createSubfolder(parentPath: String, name: String): File? {
+        return withContext(Dispatchers.IO) {
+            folderRepo.createSubfolder(parentPath, name)
+        }
+    }
+
+    fun storageRootPath(): String = folderRepo.storageRoot.absolutePath
+
+    // ==================== Folder Scanning ====================
+
+    fun openFolder(folderPath: String, includeSubfolders: Boolean = false) {
+        val dir = File(folderPath)
+        val displayName = dir.name.ifBlank { folderPath }
+        scanJob?.cancel()
+        aiScanJob?.cancel()
+
+        _uiState.update {
+            it.copy(
+                currentFolderPath = folderPath,
+                currentFolderName = displayName,
+                includeSubfolders = includeSubfolders,
+                allItems = emptyList(),
+                selectedPaths = emptySet(),
+                filterState = FilterState(),
+                triageIndex = 0,
+                sessionOrganizedCount = 0,
+                isScanning = true,
+                scanDone = 0,
+                scanTotal = 0,
+                isAiScanning = false,
+                aiDone = 0,
+                aiTotal = 0
+            )
+        }
+
+        scanJob = viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                db.recentFolderDao().upsert(
+                    RecentFolderEntity(
+                        path = folderPath,
+                        displayName = displayName,
+                        lastOpenedMs = System.currentTimeMillis(),
+                        includeSubfolders = includeSubfolders
+                    )
+                )
+            }
+
+            val files = withContext(Dispatchers.IO) {
+                folderRepo.collectMediaFiles(folderPath, includeSubfolders)
+            }
+            val aiCacheMap = withContext(Dispatchers.IO) {
+                db.aiAnalysisDao().getAll().associateBy { it.filePath }
+            }
+
+            _uiState.update { it.copy(scanTotal = files.size, scanDone = 0) }
+            if (files.isEmpty()) {
+                _uiState.update { it.copy(isScanning = false) }
+                return@launch
+            }
+
+            val extracted = ArrayList<MediaItem>(files.size)
+            val semaphore = Semaphore(6)
+            val chunkSize = 48
+
+            for (chunk in files.chunked(chunkSize)) {
+                if (!isActive) return@launch
+                val chunkItems = withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        chunk.map { file ->
+                            async {
+                                semaphore.withPermit {
+                                    val cached = aiCacheMap[file.absolutePath]?.takeIf {
+                                        it.fileSize == file.length() &&
+                                            it.lastModifiedMs == file.lastModified()
+                                    }?.toSignals()
+                                    MediaMetadataExtractor.extract(
+                                        file = file,
+                                        cachedAiSignals = cached,
+                                        displayProfile = displayProfile
+                                    )
+                                }
+                            }
+                        }.awaitAll().filterNotNull()
+                    }
+                }
+                extracted.addAll(chunkItems)
+                val snapshot = extracted.toList()
+                _uiState.update {
+                    it.copy(
+                        allItems = snapshot,
+                        scanDone = snapshot.size.coerceAtMost(files.size)
+                    )
+                }
+            }
+
+            _uiState.update { it.copy(isScanning = false, scanDone = files.size) }
+        }
+    }
+
+    fun toggleIncludeSubfolders() {
+        val current = _uiState.value.currentFolderPath ?: return
+        openFolder(current, includeSubfolders = !_uiState.value.includeSubfolders)
+    }
+
+    fun rescanCurrentFolder() {
+        val current = _uiState.value.currentFolderPath ?: return
+        openFolder(current, includeSubfolders = _uiState.value.includeSubfolders)
+    }
+
+    // ==================== On-Device ML Kit AI Scan ====================
+
+    fun startAiScan(onlyFiltered: Boolean = false) {
+        if (_uiState.value.isAiScanning) return
+        val targets = (if (onlyFiltered) filteredItems.value else _uiState.value.allItems)
+            .filter { it.aiSignals == null }
+
+        if (targets.isEmpty()) {
+            showMessage("当前所有媒体已完成本地 AI 分析")
+            return
+        }
+
+        aiScanJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isAiScanning = true,
+                aiDone = 0,
+                aiTotal = targets.size
+            )
+        }
+
+        aiScanJob = viewModelScope.launch {
+            var completed = 0
+            for (item in targets) {
+                if (!isActive) break
+                val signals = aiAnalyzer.analyze(item)
+                completed++
+                if (signals != null) {
+                    withContext(Dispatchers.IO) {
+                        db.aiAnalysisDao().upsert(
+                            AiAnalysisEntity.fromSignals(
+                                path = item.path,
+                                size = item.sizeBytes,
+                                lastModified = item.lastModifiedMs,
+                                signals = signals
+                            )
+                        )
+                    }
+                    _uiState.update { state ->
+                        val updatedList = state.allItems.map { existing ->
+                            if (existing.path == item.path) {
+                                SmartClassifier.applyClassification(
+                                    existing.copy(aiSignals = signals),
+                                    displayProfile
+                                )
+                            } else {
+                                existing
+                            }
+                        }
+                        state.copy(allItems = updatedList, aiDone = completed)
+                    }
+                } else {
+                    _uiState.update { it.copy(aiDone = completed) }
+                }
+            }
+            _uiState.update { it.copy(isAiScanning = false) }
+            showMessage("本地 AI 端侧分析完成 ($completed/${targets.size})")
+        }
+    }
+
+    fun stopAiScan() {
+        aiScanJob?.cancel()
+        aiScanJob = null
+        _uiState.update { it.copy(isAiScanning = false) }
+        showMessage("已暂停本地 AI 分析（已完成的结果已自动缓存）")
+    }
+
+    // ==================== Filtering & Selection ====================
+
+    fun updateFilter(transform: (FilterState) -> FilterState) {
+        _uiState.update { state ->
+            state.copy(
+                filterState = transform(state.filterState),
+                triageIndex = 0
+            )
+        }
+    }
+
+    fun selectBucket(bucket: SmartBucket?) {
+        updateFilter { it.copy(selectedBucket = bucket) }
+    }
+
+    fun clearAllFilters() {
+        updateFilter { FilterState(sortOption = it.sortOption) }
+    }
+
+    fun toggleSelection(path: String) {
+        _uiState.update { state ->
+            val next = if (path in state.selectedPaths) {
+                state.selectedPaths - path
+            } else {
+                state.selectedPaths + path
+            }
+            state.copy(selectedPaths = next)
+        }
+    }
+
+    fun selectAllFiltered() {
+        val allPaths = filteredItems.value.map { it.path }.toSet()
+        _uiState.update { it.copy(selectedPaths = allPaths) }
+    }
+
+    fun invertSelectionFiltered() {
+        val visible = filteredItems.value.map { it.path }.toSet()
+        _uiState.update { state ->
+            val next = (visible - state.selectedPaths)
+            state.copy(selectedPaths = next)
+        }
+    }
+
+    fun clearSelection() {
+        _uiState.update { it.copy(selectedPaths = emptySet()) }
+    }
+
+    fun setTriageIndex(index: Int) {
+        val maxIdx = (filteredItems.value.size - 1).coerceAtLeast(0)
+        _uiState.update { it.copy(triageIndex = index.coerceIn(0, maxIdx)) }
+    }
+
+    fun openTriageAt(path: String) {
+        val idx = filteredItems.value.indexOfFirst { it.path == path }.coerceAtLeast(0)
+        _uiState.update { it.copy(triageIndex = idx) }
+    }
+
+    // ==================== Classify / Move / Copy / Trash / Undo ====================
+
+    fun classifySingleItem(item: MediaItem, category: CategoryTarget) {
+        classifyItems(listOf(item), category)
+    }
+
+    fun classifySelectedItems(category: CategoryTarget) {
+        val selected = _uiState.value.selectedPaths
+        if (selected.isEmpty()) return
+        val targets = _uiState.value.allItems.filter { it.path in selected }
+        classifyItems(targets, category)
+    }
+
+    fun classifyItems(items: List<MediaItem>, category: CategoryTarget) {
+        if (items.isEmpty()) return
+        val prefs = settings.value
+        val isCopy = prefs.copyInsteadOfMove
+        val policy = prefs.conflictPolicy
+        val batchId = UUID.randomUUID().toString()
+        val displayCatName = category.effectiveName(_uiState.value.discreetMode, prefs.disguisePrivateNames)
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBatchOperating = items.size > 1,
+                    batchDone = 0,
+                    batchTotal = items.size
+                )
+            }
+
+            val movedPaths = HashSet<String>()
+            val records = ArrayList<OperationEntity>(items.size)
+            var skippedCount = 0
+            var failedCount = 0
+            val targetDir = File(category.targetPath)
+
+            withContext(Dispatchers.IO) {
+                items.forEachIndexed { idx, item ->
+                    when (
+                        val outcome = fileOps.moveOrCopy(
+                            sourceFile = File(item.path),
+                            targetDir = targetDir,
+                            isCopy = isCopy,
+                            conflictPolicy = policy,
+                            ensureNoMedia = category.createNoMedia
+                        )
+                    ) {
+                        is FileOpOutcome.Success -> {
+                            if (!isCopy) movedPaths.add(item.path)
+                            records.add(
+                                OperationEntity(
+                                    batchId = batchId,
+                                    action = if (isCopy) OperationAction.COPY.name else OperationAction.MOVE.name,
+                                    sourcePath = outcome.sourcePath,
+                                    destinationPath = outcome.destinationPath,
+                                    categoryName = category.name,
+                                    sizeBytes = outcome.sizeBytes,
+                                    originalLastModifiedMs = outcome.originalLastModifiedMs,
+                                    timestampMs = System.currentTimeMillis()
+                                )
+                            )
+                        }
+                        is FileOpOutcome.Skipped -> skippedCount++
+                        is FileOpOutcome.Failure -> failedCount++
+                    }
+                    if (items.size > 1) {
+                        _uiState.update { it.copy(batchDone = idx + 1) }
+                    }
+                }
+                if (records.isNotEmpty()) {
+                    db.operationDao().insertAll(records)
+                }
+            }
+
+            _uiState.update { state ->
+                val remaining = if (movedPaths.isEmpty()) {
+                    state.allItems
+                } else {
+                    state.allItems.filterNot { it.path in movedPaths }
+                }
+                val newFilteredCount = FilterEngine.apply(remaining, state.filterState).size
+                val clampedIndex = if (newFilteredCount == 0) 0 else state.triageIndex.coerceAtMost(newFilteredCount - 1)
+                state.copy(
+                    allItems = remaining,
+                    selectedPaths = state.selectedPaths - movedPaths,
+                    triageIndex = clampedIndex,
+                    sessionOrganizedCount = state.sessionOrganizedCount + records.size,
+                    isBatchOperating = false
+                )
+            }
+
+            val verb = if (isCopy) "已复制" else "已归类"
+            val summary = buildString {
+                append("$verb ${records.size} 项 → 「$displayCatName」")
+                if (category.createNoMedia) append(" (.nomedia)")
+                if (skippedCount > 0) append(" · 跳过 $skippedCount")
+                if (failedCount > 0) append(" · 失败 $failedCount")
+            }
+            showMessage(summary)
+        }
+    }
+
+    fun trashSingleItem(item: MediaItem) {
+        trashItems(listOf(item))
+    }
+
+    fun trashSelectedItems() {
+        val selected = _uiState.value.selectedPaths
+        if (selected.isEmpty()) return
+        val targets = _uiState.value.allItems.filter { it.path in selected }
+        trashItems(targets)
+    }
+
+    fun trashItems(items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        val batchId = UUID.randomUUID().toString()
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBatchOperating = items.size > 1,
+                    batchDone = 0,
+                    batchTotal = items.size
+                )
+            }
+
+            val trashedPaths = HashSet<String>()
+            val opRecords = ArrayList<OperationEntity>(items.size)
+            var failed = 0
+
+            withContext(Dispatchers.IO) {
+                items.forEachIndexed { idx, item ->
+                    when (val outcome = fileOps.moveToTrash(File(item.path))) {
+                        is FileOpOutcome.Success -> {
+                            trashedPaths.add(item.path)
+                            val now = System.currentTimeMillis()
+                            db.trashDao().insert(
+                                TrashEntity(
+                                    originalPath = outcome.sourcePath,
+                                    trashPath = outcome.destinationPath,
+                                    fileName = item.name,
+                                    mediaType = item.mediaType.name,
+                                    sizeBytes = outcome.sizeBytes,
+                                    originalLastModifiedMs = outcome.originalLastModifiedMs,
+                                    deletedAtMs = now
+                                )
+                            )
+                            opRecords.add(
+                                OperationEntity(
+                                    batchId = batchId,
+                                    action = OperationAction.TRASH.name,
+                                    sourcePath = outcome.sourcePath,
+                                    destinationPath = outcome.destinationPath,
+                                    categoryName = "回收站",
+                                    sizeBytes = outcome.sizeBytes,
+                                    originalLastModifiedMs = outcome.originalLastModifiedMs,
+                                    timestampMs = now
+                                )
+                            )
+                        }
+                        else -> failed++
+                    }
+                    if (items.size > 1) {
+                        _uiState.update { it.copy(batchDone = idx + 1) }
+                    }
+                }
+                if (opRecords.isNotEmpty()) {
+                    db.operationDao().insertAll(opRecords)
+                }
+            }
+
+            _uiState.update { state ->
+                val remaining = state.allItems.filterNot { it.path in trashedPaths }
+                val newFilteredCount = FilterEngine.apply(remaining, state.filterState).size
+                val clampedIndex = if (newFilteredCount == 0) 0 else state.triageIndex.coerceAtMost(newFilteredCount - 1)
+                state.copy(
+                    allItems = remaining,
+                    selectedPaths = state.selectedPaths - trashedPaths,
+                    triageIndex = clampedIndex,
+                    sessionOrganizedCount = state.sessionOrganizedCount + opRecords.size,
+                    isBatchOperating = false
+                )
+            }
+
+            showMessage(
+                if (failed == 0) "已移入回收站 ${opRecords.size} 项（可随时撤销或还原）"
+                else "已移入回收站 ${opRecords.size} 项，失败 $failed 项"
+            )
+        }
+    }
+
+    fun undoLastOperation() {
+        viewModelScope.launch {
+            val latest = withContext(Dispatchers.IO) {
+                db.operationDao().getLatestUndoable()
+            }
+            if (latest == null) {
+                showMessage("没有可撤销的最近操作")
+                return@launch
+            }
+            undoBatch(latest.batchId)
+        }
+    }
+
+    fun undoBatch(batchId: String) {
+        viewModelScope.launch {
+            val records = withContext(Dispatchers.IO) {
+                db.operationDao().getUndoableByBatch(batchId)
+            }
+            if (records.isEmpty()) {
+                showMessage("该批次操作已撤销")
+                return@launch
+            }
+
+            var successCount = 0
+            val restoredFiles = ArrayList<MediaItem>()
+            val currentFolder = _uiState.value.currentFolderPath
+            val includeSub = _uiState.value.includeSubfolders
+
+            withContext(Dispatchers.IO) {
+                for (entity in records) {
+                    val model = entity.toModel()
+                    when (val outcome = fileOps.undoOperation(model)) {
+                        is FileOpOutcome.Success -> {
+                            successCount++
+                            db.operationDao().markUndone(entity.id)
+                            if (model.action == OperationAction.TRASH) {
+                                db.trashDao().deleteByTrashPath(model.destinationPath)
+                            }
+                            if (model.action != OperationAction.COPY && currentFolder != null) {
+                                val restoredFile = File(outcome.destinationPath)
+                                val belongsToCurrent = if (includeSub) {
+                                    restoredFile.absolutePath.startsWith(currentFolder)
+                                } else {
+                                    restoredFile.parentFile?.absolutePath == currentFolder
+                                }
+                                if (belongsToCurrent && restoredFile.exists()) {
+                                    val cachedAi = db.aiAnalysisDao().getByPath(restoredFile.absolutePath)?.toSignals()
+                                    MediaMetadataExtractor.extract(
+                                        file = restoredFile,
+                                        cachedAiSignals = cachedAi,
+                                        displayProfile = displayProfile
+                                    )?.let { restoredFiles.add(it) }
+                                }
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+
+            if (restoredFiles.isNotEmpty()) {
+                _uiState.update { state ->
+                    val existingPaths = state.allItems.map { it.path }.toSet()
+                    val toAdd = restoredFiles.filterNot { it.path in existingPaths }
+                    val merged = state.allItems + toAdd
+                    val newFiltered = FilterEngine.apply(merged, state.filterState)
+                    val targetIdx = newFiltered.indexOfFirst { it.path == restoredFiles.first().path }
+                        .takeIf { it >= 0 } ?: state.triageIndex
+                    state.copy(
+                        allItems = merged,
+                        triageIndex = targetIdx,
+                        sessionOrganizedCount = (state.sessionOrganizedCount - successCount).coerceAtLeast(0)
+                    )
+                }
+            }
+
+            showMessage("已撤销 $successCount 项操作")
+        }
+    }
+
+    // ==================== Trash Management ====================
+
+    fun restoreTrashEntry(entry: TrashEntry) {
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                val res = fileOps.restoreFromTrash(
+                    trashFile = File(entry.trashPath),
+                    originalPath = entry.originalPath,
+                    originalLastModifiedMs = entry.originalLastModifiedMs
+                )
+                if (res is FileOpOutcome.Success) {
+                    db.trashDao().deleteById(entry.id)
+                }
+                res
+            }
+            if (outcome is FileOpOutcome.Success) {
+                showMessage("已还原「${entry.fileName}」到原目录")
+                maybeRefreshCurrentFolderAfterRestore(outcome.destinationPath)
+            } else {
+                showMessage("还原失败：文件可能已被外部移除")
+            }
+        }
+    }
+
+    fun restoreAllTrash() {
+        viewModelScope.launch {
+            val all = trashEntries.value
+            if (all.isEmpty()) return@launch
+            var restored = 0
+            withContext(Dispatchers.IO) {
+                for (entry in all) {
+                    val res = fileOps.restoreFromTrash(
+                        File(entry.trashPath),
+                        entry.originalPath,
+                        entry.originalLastModifiedMs
+                    )
+                    if (res is FileOpOutcome.Success) {
+                        db.trashDao().deleteById(entry.id)
+                        restored++
+                    }
+                }
+            }
+            showMessage("已全部还原 $restored 个文件")
+            if (_uiState.value.currentFolderPath != null) {
+                rescanCurrentFolder()
+            }
+        }
+    }
+
+    fun permanentlyDeleteTrashEntry(entry: TrashEntry) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                fileOps.permanentlyDelete(File(entry.trashPath))
+                db.trashDao().deleteById(entry.id)
+            }
+            showMessage("已彻底删除「${entry.fileName}」")
+        }
+    }
+
+    fun emptyTrash() {
+        viewModelScope.launch {
+            val all = trashEntries.value
+            if (all.isEmpty()) return@launch
+            var deleted = 0
+            withContext(Dispatchers.IO) {
+                for (entry in all) {
+                    if (fileOps.permanentlyDelete(File(entry.trashPath))) {
+                        deleted++
+                    }
+                }
+                db.trashDao().clearAll()
+            }
+            showMessage("已清空回收站，释放 $deleted 个文件")
+        }
+    }
+
+    private suspend fun maybeRefreshCurrentFolderAfterRestore(restoredPath: String) {
+        val current = _uiState.value.currentFolderPath ?: return
+        val file = File(restoredPath)
+        val matches = if (_uiState.value.includeSubfolders) {
+            file.absolutePath.startsWith(current)
+        } else {
+            file.parentFile?.absolutePath == current
+        }
+        if (matches && file.exists()) {
+            val extracted = withContext(Dispatchers.IO) {
+                MediaMetadataExtractor.extract(file, displayProfile = displayProfile)
+            } ?: return
+            _uiState.update { state ->
+                if (state.allItems.any { it.path == extracted.path }) state
+                else state.copy(allItems = state.allItems + extracted)
+            }
+        }
+    }
+
+    // ==================== Category Management ====================
+
+    fun saveCategory(category: CategoryTarget) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val targetDir = File(category.targetPath)
+                if (!targetDir.exists()) {
+                    targetDir.mkdirs()
+                }
+                fileOps.setNoMedia(targetDir, category.createNoMedia)
+
+                val entity = CategoryEntity.fromModel(
+                    if (category.id == 0L) {
+                        category.copy(sortOrder = categories.value.size)
+                    } else {
+                        category
+                    }
+                )
+                val savedId = if (entity.id == 0L) {
+                    db.categoryDao().insert(entity)
+                } else {
+                    db.categoryDao().update(entity)
+                    entity.id
+                }
+                category.gestureDirection?.let { dir ->
+                    db.categoryDao().clearGestureDirection(dir.name, savedId)
+                }
+            }
+            showMessage("已保存分类「${category.name}」")
+        }
+    }
+
+    fun toggleCategoryNoMedia(category: CategoryTarget) {
+        val nextEnabled = !category.createNoMedia
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                fileOps.setNoMedia(File(category.targetPath), nextEnabled)
+                db.categoryDao().update(
+                    CategoryEntity.fromModel(category.copy(createNoMedia = nextEnabled))
+                )
+            }
+            showMessage(
+                if (nextEnabled) "已为「${category.name}」写入 .nomedia（系统相册将隐藏）"
+                else "已移除「${category.name}」的 .nomedia（系统相册将恢复显示）"
+            )
+        }
+    }
+
+    fun deleteCategory(category: CategoryTarget) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                db.categoryDao().deleteById(category.id)
+            }
+            showMessage("已删除分类「${category.name}」（原有文件保留在磁盘中）")
+        }
+    }
+
+    fun moveCategoryOrder(fromIndex: Int, toIndex: Int) {
+        val list = categories.value.toMutableList()
+        if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) return
+        val item = list.removeAt(fromIndex)
+        list.add(toIndex, item)
+        viewModelScope.launch(Dispatchers.IO) {
+            list.forEachIndexed { idx, cat ->
+                db.categoryDao().update(CategoryEntity.fromModel(cat.copy(sortOrder = idx)))
+            }
+        }
+    }
+
+    // ==================== Privacy / Security / Discreet Mode ====================
+
+    fun toggleDiscreetMode() {
+        val currentlyDiscreet = _uiState.value.discreetMode
+        val prefs = settings.value
+        // Turning OFF discreet mode can be gated by PIN if PIN + private protection are enabled
+        if (currentlyDiscreet && prefs.hasPin && prefs.protectPrivateCategories) {
+            requestPinUnlock(title = "验证密码以关闭防社死模糊模式") {
+                _uiState.update { it.copy(discreetMode = false) }
+            }
+        } else {
+            _uiState.update { it.copy(discreetMode = !currentlyDiscreet) }
+        }
+    }
+
+    fun openPrivateCategoryFolder(category: CategoryTarget, onAllowed: () -> Unit) {
+        val prefs = settings.value
+        if (category.isPrivate && prefs.hasPin && prefs.protectPrivateCategories) {
+            requestPinUnlock(title = "解锁私密分类「${category.name}」") {
+                onAllowed()
+            }
+        } else {
+            onAllowed()
+        }
+    }
+
+    fun requestPinUnlock(title: String, onSuccess: () -> Unit) {
+        pendingUnlockCallback = onSuccess
+        _uiState.update { it.copy(unlockPromptTitle = title) }
+    }
+
+    fun cancelPinUnlock() {
+        pendingUnlockCallback = null
+        _uiState.update { it.copy(unlockPromptTitle = null) }
+    }
+
+    fun verifyPinAttempt(pin: String): Boolean {
+        val prefs = settings.value
+        val valid = PinHasher.verifyPin(pin, prefs.pinSalt, prefs.pinHash)
+        if (valid) {
+            onAuthenticationSucceeded()
+        }
+        return valid
+    }
+
+    fun onAuthenticationSucceeded() {
+        val callback = pendingUnlockCallback
+        pendingUnlockCallback = null
+        _uiState.update { it.copy(isAppLocked = false, unlockPromptTitle = null) }
+        callback?.invoke()
+    }
+
+    fun savePin(pin: String) {
+        viewModelScope.launch {
+            settingsStore.setPin(pin)
+            showMessage("已启用隐私密码锁")
+        }
+    }
+
+    fun clearPin() {
+        viewModelScope.launch {
+            settingsStore.clearPin()
+            showMessage("已清除隐私密码锁")
+        }
+    }
+
+    fun setBiometricEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.setBiometricEnabled(enabled) }
+    }
+
+    fun setAppLockOnLaunch(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.setAppLockOnLaunch(enabled) }
+    }
+
+    fun setProtectPrivateCategories(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.setProtectPrivateCategories(enabled) }
+    }
+
+    fun setFlagSecureEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.setFlagSecureEnabled(enabled) }
+    }
+
+    fun setDefaultDiscreetBlur(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.setDefaultDiscreetBlur(enabled) }
+    }
+
+    fun setDisguisePrivateNames(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.setDisguisePrivateNames(enabled) }
+    }
+
+    fun setHidePrivateInDiscreet(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.setHidePrivateInDiscreet(enabled) }
+    }
+
+    fun setConflictPolicy(policy: ConflictPolicy) {
+        viewModelScope.launch { settingsStore.setConflictPolicy(policy) }
+    }
+
+    fun setCopyInsteadOfMove(copy: Boolean) {
+        viewModelScope.launch { settingsStore.setCopyInsteadOfMove(copy) }
+    }
+
+    fun setFourWayGestureMode(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.setFourWayGestureMode(enabled) }
+    }
+
+    fun clearOperationHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.operationDao().clearAll()
+        }
+        showMessage("已清空历史记录")
+    }
+
+    fun showMessage(msg: String) {
+        _uiState.update { it.copy(snackbarMessage = msg) }
+    }
+
+    fun clearMessage() {
+        _uiState.update { it.copy(snackbarMessage = null) }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        scanJob?.cancel()
+        aiScanJob?.cancel()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolveDisplayProfile(application: Application): DeviceDisplayProfile {
+        return runCatching {
+            val wm = application.getSystemService(WindowManager::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bounds = wm.currentWindowMetrics.bounds
+                DeviceDisplayProfile(bounds.width(), bounds.height())
+            } else {
+                val dm = DisplayMetrics()
+                wm.defaultDisplay.getRealMetrics(dm)
+                DeviceDisplayProfile(dm.widthPixels, dm.heightPixels)
+            }
+        }.getOrDefault(DeviceDisplayProfile(1080, 2400))
+    }
+}

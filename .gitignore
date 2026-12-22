@@ -1,0 +1,21 @@
+# Gradle & Build outputs
+.gradle/
+build/
+app/build/
+*/build/
+captures/
+.cxx/
+
+# Local / IDE files
+local.properties
+*.iml
+.idea/
+.DS_Store
+*.jks
+*.keystore
+*.hprof
+
+# APK / AAB outputs (published via GitHub Releases instead of git history)
+*.apk
+*.aab
+*.ap_
