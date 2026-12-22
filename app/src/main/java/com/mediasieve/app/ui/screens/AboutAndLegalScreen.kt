@@ -3,6 +3,7 @@ package com.mediasieve.app.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +27,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
@@ -64,10 +64,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mediasieve.app.BuildConfig
+import com.mediasieve.app.R
 import com.mediasieve.app.data.legal.LegalDocType
 import com.mediasieve.app.data.legal.LegalDocuments
 import com.mediasieve.app.data.model.MediaItem
@@ -198,7 +200,7 @@ fun AboutAndLegalScreen(
                 },
                 title = {
                     Column {
-                        Text("关于媒筛与法律声明", style = MaterialTheme.typography.titleLarge)
+                        Text("关于折光归序与法律声明", style = MaterialTheme.typography.titleLarge)
                         Text(
                             "版本更新检测 · 开源项目地址 · 协议与免责声明",
                             style = MaterialTheme.typography.labelSmall,
@@ -228,23 +230,16 @@ fun AboutAndLegalScreen(
                             .padding(18.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_rayline_logo),
+                            contentDescription = "折光归序 Rayline 图标",
                             modifier = Modifier
                                 .size(54.dp)
                                 .clip(RoundedCornerShape(15.dp))
-                                .background(colors.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = colors.primary,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
+                        )
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("媒筛 MediaSieve", style = MaterialTheme.typography.headlineSmall)
+                            Text("折光归序 · Rayline", style = MaterialTheme.typography.headlineSmall)
                             Text(
                                 text = "当前版本 v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                                 style = MaterialTheme.typography.labelMedium,

@@ -24,11 +24,13 @@ class UpdateAndLegalTest {
 
     @Test
     fun `legal documents and repository links are non-empty and properly populated`() {
-        assertTrue(LegalDocuments.REPO_URL.startsWith("https://github.com/"))
+        assertTrue(LegalDocuments.REPO_URL == "https://github.com/UID000000001/Rayline")
         assertTrue(LegalDocuments.AUTHOR_URL.startsWith("https://github.com/"))
+        assertTrue(LegalDocuments.CONSENT_SUMMARY.contains("折光归序（Rayline）"))
         LegalDocType.entries.forEach { doc ->
             val content = LegalDocuments.contentFor(doc)
             assertTrue("Legal doc ${doc.name} should have substantial text", content.length > 200)
+            assertTrue("Legal doc ${doc.name} should mention 折光归序（Rayline）", content.contains("折光归序（Rayline）"))
         }
     }
 }

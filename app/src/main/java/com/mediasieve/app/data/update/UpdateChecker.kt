@@ -77,13 +77,13 @@ object UpdateVersionComparator {
 }
 
 /**
- * Checks GitHub public Releases REST API for newer MediaSieve versions.
+ * Checks GitHub public Releases REST API for newer Rayline versions.
  * Strictly read-only, zero telemetry, invoked only when user explicitly taps "Check Updates".
  */
 object UpdateChecker {
 
     private const val LATEST_RELEASE_API =
-        "https://api.github.com/repos/UID000000001/MediaSieve/releases/latest"
+        "https://api.github.com/repos/UID000000001/Rayline/releases/latest"
 
     suspend fun checkLatestRelease(currentVersion: String): UpdateCheckResult = withContext(Dispatchers.IO) {
         var connection: HttpURLConnection? = null
@@ -94,7 +94,7 @@ object UpdateChecker {
                 connectTimeout = 10_000
                 readTimeout = 12_000
                 setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "MediaSieve-Android/$currentVersion")
+                setRequestProperty("User-Agent", "Rayline-Android/$currentVersion")
             }
 
             val code = connection.responseCode
@@ -127,10 +127,10 @@ object UpdateChecker {
             val tag = obj.optString("tag_name").trim()
             if (tag.isBlank()) return@runCatching null
 
-            val title = obj.optString("name").ifBlank { "MediaSieve $tag" }
+            val title = obj.optString("name").ifBlank { "折光归序 Rayline $tag" }
             val notes = obj.optString("body").ifBlank { "查看 GitHub Release 页面了解本次更新详情。" }
             val htmlUrl = obj.optString("html_url").ifBlank {
-                "https://github.com/UID000000001/MediaSieve/releases/tag/$tag"
+                "https://github.com/UID000000001/Rayline/releases/tag/$tag"
             }
             val publishedAt = obj.optString("published_at").take(10)
 

@@ -4,19 +4,33 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Stylized Media Sieve Funnel + Layered Cards -->
+    <!-- Rayline (折光归序): Diagonal white light beam -->
     <path
-        android:fillColor="#FF6EE7B7"
-        android:pathData="M28,31C28,28.8 29.8,27 32,27L76,27C78.2,27 80,28.8 80,31L80,35C80,36.4 79.4,37.7 78.4,38.6L61,54.2L61,76C61,77.6 59.8,79 58.2,79.3L50.2,81C48.2,81.4 46.5,79.9 46.5,77.9L46.5,54.2L29.6,38.6C28.6,37.7 28,36.4 28,35Z" />
-    <!-- Top Floating Media Tiles -->
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M27.5,72 L43.5,36 L52.5,36 L36.5,72 Z" />
+
+    <!-- Refracted parallel sorted bars -->
     <path
-        android:fillColor="#FFFBBF24"
-        android:pathData="M34,32L48,32L48,37L34,37Z" />
+        android:fillColor="#FF0EA5E9"
+        android:pathData="M56.5,36 L78,36 Q80,36 80,38 L80,43.6 Q80,45.6 78,45.6 L52.23,45.6 Z" />
     <path
-        android:fillColor="#FF818CF8"
-        android:pathData="M52,32L74,32L74,37L52,37Z" />
-    <!-- Play / Media Spark Accent -->
+        android:fillColor="#FF6366F1"
+        android:pathData="M50.63,49.2 L78,49.2 Q80,49.2 80,51.2 L80,56.8 Q80,58.8 78,58.8 L46.37,58.8 Z" />
     <path
-        android:fillColor="#FF0F1117"
-        android:pathData="M50,43L60,48.5L50,54Z" />
+        android:fillColor="#FFF43F5E"
+        android:pathData="M44.77,62.4 L78,62.4 Q80,62.4 80,64.4 L80,70 Q80,72 78,72 L40.5,72 Z" />
+
+    <!-- Pure-white media glyphs aligned strictly parallel to the left beam -->
+    <!-- Video play triangle -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M68.02,38.15 L72.97,40.8 L68.02,43.45 Z" />
+    <!-- Photo / image rounded square -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M62.80,51.60 L65.70,51.60 Q66.65,51.60 66.65,52.55 L66.65,55.45 Q66.65,56.40 65.70,56.40 L62.80,56.40 Q61.85,56.40 61.85,55.45 L61.85,52.55 Q61.85,51.60 62.80,51.60 Z" />
+    <!-- Sticker / light media circle -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M55.73,67.2 A2.65,2.65 0 1,0 61.03,67.2 A2.65,2.65 0 1,0 55.73,67.2 Z" />
 </vector>

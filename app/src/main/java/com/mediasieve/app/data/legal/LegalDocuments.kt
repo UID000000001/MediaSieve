@@ -9,10 +9,10 @@ enum class LegalDocType(val title: String, val subtitle: String) {
 object LegalDocuments {
     const val CURRENT_CONSENT_VERSION = 1
 
-    const val REPO_URL = "https://github.com/UID000000001/MediaSieve"
+    const val REPO_URL = "https://github.com/UID000000001/Rayline"
     const val AUTHOR_URL = "https://github.com/UID000000001"
-    const val RELEASES_URL = "https://github.com/UID000000001/MediaSieve/releases"
-    const val ISSUES_URL = "https://github.com/UID000000001/MediaSieve/issues"
+    const val RELEASES_URL = "https://github.com/UID000000001/Rayline/releases"
+    const val ISSUES_URL = "https://github.com/UID000000001/Rayline/issues"
     const val AUTHOR_NAME = "UID000000001"
 
     fun contentFor(type: LegalDocType): String = when (type) {
@@ -22,7 +22,7 @@ object LegalDocuments {
     }
 
     val CONSENT_SUMMARY: String = """
-        欢迎使用 媒筛（MediaSieve）！在开始使用前，请务必仔细阅读并理解《用户服务协议》《隐私政策》及《重要免责声明》的核心要点：
+        欢迎使用 折光归序（Rayline）！在开始使用前，请务必仔细阅读并理解《用户服务协议》《隐私政策》及《重要免责声明》的核心要点：
 
         1. 纯本地工具：本应用为开源离线本地文件整理工具，不上传您的任何图片、视频、文件名或目录信息；仅在您主动点击「检查更新」时访问 GitHub 获取版本号。
         2. 文件操作风险：移动、复制、移入回收站及清空删除均直接作用于手机本地存储，请在清理重要资料前自行做好备份。
@@ -31,11 +31,11 @@ object LegalDocuments {
     """.trimIndent()
 
     val USER_AGREEMENT: String = """
-        媒筛（MediaSieve）用户服务协议
+        折光归序（Rayline）用户服务协议
         生效日期：2026 年 12 月
 
         一、协议接受与适用范围
-        本协议是您（以下简称“用户”）与开源项目 媒筛（MediaSieve） 开发者（以下简称“开发者”）之间关于下载、安装及使用本安卓应用程序（以下简称“本软件”）所订立的协议。您点击“同意”或实际安装、使用本软件，即视为已充分阅读、理解并自愿受本协议、《隐私政策》及《重要免责声明》的全部条款约束。若您不同意其中任何内容，请立即停止使用并卸载本软件。
+        本协议是您（以下简称“用户”）与开源项目 折光归序（Rayline） 开发者（以下简称“开发者”）之间关于下载、安装及使用本安卓应用程序（以下简称“本软件”）所订立的协议。您点击“同意”或实际安装、使用本软件，即视为已充分阅读、理解并自愿受本协议、《隐私政策》及《重要免责声明》的全部条款约束。若您不同意其中任何内容，请立即停止使用并卸载本软件。
 
         二、软件性质与服务内容
         1. 本软件是一款面向个人设备的离线本地图片与视频分类整理工具，核心能力包括目录扫描、元数据筛选、本地端侧 AI 辅助标记、跨文件夹移动与复制、回收站暂存、目录 .nomedia 标记及外观主题自定义。
@@ -58,10 +58,10 @@ object LegalDocuments {
     """.trimIndent()
 
     val PRIVACY_POLICY: String = """
-        媒筛（MediaSieve）隐私政策
+        折光归序（Rayline）隐私政策
         生效日期：2026 年 12 月
 
-        我们高度重视您的个人隐私。媒筛（MediaSieve）从架构设计之初即坚持“本地优先、零数据收集”原则，现就本软件的权限与数据处理方式如实说明如下：
+        我们高度重视您的个人隐私。折光归序（Rayline）从架构设计之初即坚持“本地优先、零数据收集”原则，现就本软件的权限与数据处理方式如实说明如下：
 
         一、我们不收集的数据
         1. 本软件不设远程业务服务器，不提供注册/登录功能，不会收集、上传、共享或出售您的任何个人身份信息、设备 IMEI/OAID、通信录、位置轨迹或使用行为日志。
@@ -86,7 +86,7 @@ object LegalDocuments {
     """.trimIndent()
 
     val DISCLAIMER: String = """
-        媒筛（MediaSieve）重要免责声明
+        折光归序（Rayline）重要免责声明
         生效日期：2026 年 12 月
 
         请您在使用本软件前充分理解并接受以下免责条款：

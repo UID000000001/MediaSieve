@@ -67,8 +67,8 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun defaultCategories(): List<CategoryEntity> {
             val root = Environment.getExternalStorageDirectory()
-            val picBase = File(root, "Pictures/MediaSieve").absolutePath
-            val movBase = File(root, "Movies/MediaSieve").absolutePath
+            val picBase = File(root, "Pictures/Rayline").absolutePath
+            val movBase = File(root, "Movies/Rayline").absolutePath
             return listOf(
                 CategoryEntity(
                     name = "照片",

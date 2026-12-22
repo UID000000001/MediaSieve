@@ -1,15 +1,19 @@
-# 媒筛 MediaSieve
-
-<p>
-  <a href="https://github.com/UID000000001/MediaSieve/releases">
-    <img src="https://img.shields.io/github/v/release/UID000000001/MediaSieve?style=flat-square&color=3B82F6" alt="Latest Release" />
-  </a>
-  <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026--35)-10B981?style=flat-square" alt="Android 8.0+" />
-  <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7C3AED?style=flat-square" alt="Kotlin Compose" />
-  <img src="https://img.shields.io/badge/AI-ML%20Kit%20Offline-F59E0B?style=flat-square" alt="Offline ML Kit" />
+<p align="left">
+  <img src="docs/icon-rayline.svg" width="76" height="76" alt="折光归序 Rayline 图标" />
 </p>
 
-专为「成千上万张照片、壁纸、截图、表情包、二次元插画、私密收藏、拍摄视频、下载短视频和动漫剧集全部混杂在同一个文件夹」的高痛点场景打造的**离线安卓媒体分类整理工具**。
+# 折光归序 · Rayline
+
+<p>
+  <a href="https://github.com/UID000000001/Rayline/releases">
+    <img src="https://img.shields.io/github/v/release/UID000000001/Rayline?style=flat-square&color=0EA5E9" alt="Latest Release" />
+  </a>
+  <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026--35)-10B981?style=flat-square" alt="Android 8.0+" />
+  <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-6366F1?style=flat-square" alt="Kotlin Compose" />
+  <img src="https://img.shields.io/badge/AI-ML%20Kit%20Offline-F43F5E?style=flat-square" alt="Offline ML Kit" />
+</p>
+
+**折光归序（Rayline）**（原名 *媒筛 MediaSieve*）是一款专为「成千上万张照片、壁纸、截图、表情包、二次元插画、私密收藏、拍摄视频、下载短视频和动漫剧集全部混杂在同一个文件夹」的高痛点场景打造的**纯本地离线安卓媒体分类整理工具**。
 
 ---
 
@@ -22,10 +26,10 @@
 ### 2. 双模式极速整理工作流
 - **智能预筛 + 批量网格（Mode A）**：
   - 自动读取分辨率、长宽比、EXIF 相机型号、GIF / 动图 WebP 头与视频时长，智能分桶为 9 大类：**实拍照片 / 屏幕截图 / 高清壁纸 / 表情包动图 / 二次元插画 / 拍摄视频 / 动漫长剧集 / 下载短视频 / 其他下载图**。
-  - 支持按媒体类型、方向比例、画质档位、文件体积、视频时长（含 15–35 分钟番剧档）、EXIF、AI 特征及多关键词/正则（如 `pixiv|twitter`、`/regex/`）多维组合筛选，一键**全选当前结果 → 批量归类或跨目录转移**。
+  - 支持按媒体类型、方向比例、画质档位、文件体积、视频时长（含 15–35 分钟番剧档）、EXIF、AI 特征及多关键词/正则（如 `pixiv|twitter`、`/regex/`）多维组合筛选，一键**全选 / 取消全选 → 批量归类或跨目录转移**。
 - **极速全屏精分（Mode B）**：
-  - 提前预加载后 3 张图片，支持双指缩放与动图播放；视频内置 **Media3 ExoPlayer** 静音循环播放与 `-10s / +10s / +30s` 极速跳帧预览。
-  - 底部双排自定义快捷分类槽一键秒分，支持切换**四向快划手势模式**与随时**单步/整批撤销**。
+  - 提前预加载后 3 张图片，支持 1:1 跟手双指缩放拖拽与动图播放；视频内置 **Media3 ExoPlayer** 静音循环播放与 `-10s / +10s / +30s` 极速跳帧预览。
+  - 底部双排自定义快捷分类槽一键秒分，支持切换**四向快划手势分类 / 滑动切图**与随时**单步/整批撤销**。
 
 ### 3. 本地端侧 AI 辅助识别（100% 离线）
 - 内置离线打包的 Google ML Kit 模型，所有推理均在本机离线完成，结果持久化缓存于本地 Room 数据库：
@@ -47,14 +51,14 @@
 
 ### 6. 安全防误删、应用内更新检测与法律合规
 - **待删除回收站**：标记删除的文件先移入隐藏目录 `.MediaSieve_Trash`，随时单张/全部原路还原或确认清空。
-- **应用内更新检测**：在「关于媒筛」页支持一键检测 GitHub Releases 新版本并直达 APK 下载，同时内置项目地址、作者首页以及完整的《用户服务协议》《隐私政策》与《重要免责声明》。
+- **应用内更新检测**：在「关于折光归序」页支持一键检测 GitHub Releases 新版本并直达 APK 下载，同时内置项目地址、作者首页以及完整的《用户服务协议》《隐私政策》与《重要免责声明》。
 
 ---
 
 ## 下载与编译
 
 ### 直接安装 APK
-前往 [GitHub Releases](https://github.com/UID000000001/MediaSieve/releases) 下载最新版本的正式签名安装包 `MediaSieve-vX.Y.Z.apk`（支持 Android 8.0+ / API 26+；从 `v1.2.1` 起使用固定正式签名，后续所有版本均支持直接覆盖升级）。
+前往 [GitHub Releases](https://github.com/UID000000001/Rayline/releases) 下载最新版本的正式签名安装包 `Rayline-vX.Y.Z.apk`（支持 Android 8.0+ / API 26+；从 `v1.2.1` 起使用固定正式签名并保持原包名，老版本 `v1.2.1` / `v1.2.2` 可直接无缝覆盖升级至 `v1.3.0+`，保留全部本地配置与数据）。
 
 ### 本地从源码构建
 ```bash
@@ -71,5 +75,5 @@
 ## 作者与免责提示
 
 - **作者主页**：[UID000000001](https://github.com/UID000000001)
-- **项目仓库**：[UID000000001/MediaSieve](https://github.com/UID000000001/MediaSieve)
-- **免责声明**：本软件为纯本地离线中立文件整理工具，按「现状（AS-IS）」提供；请务必在整理或删除重要文件前自行做好备份。`.nomedia` 与应用锁仅用于日常防误看，不对原文件进行磁盘级加密。完整《用户服务协议》《隐私政策》与《重要免责声明》请见应用内「关于媒筛」页面。
+- **项目仓库**：[UID000000001/Rayline](https://github.com/UID000000001/Rayline)
+- **免责声明**：本软件为纯本地离线中立文件整理工具，按「现状（AS-IS）」提供；请务必在整理或删除重要文件前自行做好备份。`.nomedia` 与应用锁仅用于日常防误看，不对原文件进行磁盘级加密。完整《用户服务协议》《隐私政策》与《重要免责声明》请见应用内「关于折光归序」页面。

@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "MediaSieve"
+rootProject.name = "Rayline"
 include(":app")

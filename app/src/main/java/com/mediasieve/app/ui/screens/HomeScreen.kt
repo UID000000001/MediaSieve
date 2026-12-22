@@ -1,5 +1,6 @@
 package com.mediasieve.app.ui.screens
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -60,12 +60,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.rounded.Info
 import com.mediasieve.app.BuildConfig
+import com.mediasieve.app.R
 import com.mediasieve.app.data.db.PinnedFolderEntity
 import com.mediasieve.app.data.db.RecentFolderEntity
 import com.mediasieve.app.data.model.CategoryTarget
@@ -163,23 +165,16 @@ fun HomeScreen(
                 ),
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_rayline_logo),
+                            contentDescription = "折光归序 Rayline 图标",
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(colors.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = colors.primary,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
+                        )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
-                            Text("媒筛 MediaSieve", style = MaterialTheme.typography.titleLarge)
+                            Text("折光归序 · Rayline", style = MaterialTheme.typography.titleLarge)
                             Text(
                                 "本地智能预筛 · 极速分类整理",
                                 style = MaterialTheme.typography.labelSmall,
@@ -675,7 +670,7 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "关于媒筛 · 检查更新与法律免责 (v${BuildConfig.VERSION_NAME})",
+                            text = "关于折光归序 · 检查更新与法律免责 (v${BuildConfig.VERSION_NAME})",
                             style = MaterialTheme.typography.titleMedium,
                             color = colors.onSurface,
                             maxLines = 1,

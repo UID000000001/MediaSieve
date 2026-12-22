@@ -234,7 +234,7 @@ fun CategoryEditorDialog(
     var disguisedName by remember { mutableStateOf(initial?.disguisedName ?: "系统备份") }
     var targetPath by remember {
         mutableStateOf(
-            initial?.targetPath ?: "$storageRootPath/Pictures/MediaSieve/新分类"
+            initial?.targetPath ?: "$storageRootPath/Pictures/Rayline/新分类"
         )
     }
     var iconKey by remember { mutableStateOf(initial?.iconKey ?: "folder") }
@@ -276,9 +276,9 @@ fun CategoryEditorDialog(
                     value = name,
                     onValueChange = {
                         name = it
-                        if (initial == null && targetPath.startsWith("$storageRootPath/Pictures/MediaSieve/")) {
+                        if (initial == null && targetPath.startsWith("$storageRootPath/Pictures/Rayline/")) {
                             val clean = it.trim().ifEmpty { "新分类" }
-                            targetPath = "$storageRootPath/Pictures/MediaSieve/$clean"
+                            targetPath = "$storageRootPath/Pictures/Rayline/$clean"
                         }
                     },
                     label = { Text("分类名称") },

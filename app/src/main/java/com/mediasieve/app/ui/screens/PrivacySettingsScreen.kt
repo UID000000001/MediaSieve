@@ -161,7 +161,7 @@ fun PrivacySettingsScreen(
                         IconButton(
                             onClick = {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("MediaSieveRecoveryCode", latestGeneratedRecoveryCode))
+                                cm.setPrimaryClip(ClipData.newPlainText("RaylineRecoveryCode", latestGeneratedRecoveryCode))
                                 onNotifyCopied("已复制恢复码到剪贴板")
                             }
                         ) {
@@ -272,7 +272,7 @@ fun PrivacySettingsScreen(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "关于媒筛 · 检查更新与免责声明 (v${BuildConfig.VERSION_NAME})",
+                            text = "关于折光归序 · 检查更新与免责声明 (v${BuildConfig.VERSION_NAME})",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
@@ -328,7 +328,7 @@ fun PrivacySettingsScreen(
                     )
                     SettingsSwitchRow(
                         title = "应用启动锁",
-                        subtitle = "每次打开媒筛时先验证密码或指纹",
+                        subtitle = "每次打开折光归序时先验证密码或指纹",
                         checked = settings.appLockOnLaunch,
                         enabled = settings.hasPin,
                         onCheckedChange = onSetAppLockOnLaunch

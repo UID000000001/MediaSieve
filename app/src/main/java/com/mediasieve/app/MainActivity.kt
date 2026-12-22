@@ -528,7 +528,7 @@ private fun MediaSieveRoot(
         // Full-app PIN/Biometric Launch Lock OR On-Demand Private Unlock Gate with Dual Recovery
         val showLock = (uiState.isAppLocked || uiState.unlockPromptTitle != null) && !needsLegalConsent
         if (showLock && settings.hasPin) {
-            val lockTitle = uiState.unlockPromptTitle ?: "媒筛隐私保护已锁定"
+            val lockTitle = uiState.unlockPromptTitle ?: "折光归序隐私保护已锁定"
             val biometricAllowed = settings.biometricEnabled && canUseBiometrics
             LaunchedEffect(lockTitle, biometricAllowed) {
                 if (biometricAllowed && !uiState.isRecoveryResetStepOpen) {
