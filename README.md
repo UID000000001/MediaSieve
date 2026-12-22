@@ -1,14 +1,6 @@
-<p align="center">
-  <img src="docs/images/hero_banner.jpg" alt="MediaSieve Banner" width="100%" />
-</p>
+# 媒筛 MediaSieve
 
-<h1 align="center">媒筛 MediaSieve</h1>
-
-<p align="center">
-  <strong>专为大批量混杂图片与视频目录打造的离线智能整理 Android App</strong>
-</p>
-
-<p align="center">
+<p>
   <a href="https://github.com/UID000000001/MediaSieve/releases">
     <img src="https://img.shields.io/github/v/release/UID000000001/MediaSieve?style=flat-square&color=3B82F6" alt="Latest Release" />
   </a>
@@ -17,27 +9,15 @@
   <img src="https://img.shields.io/badge/AI-ML%20Kit%20Offline-F59E0B?style=flat-square" alt="Offline ML Kit" />
 </p>
 
----
-
-## 解决什么痛点？
-
-当手机里的 `Download`、`Pictures`、`微信图片`、`QQ图片`、`Telegram` 等文件夹混杂着成千上万张**实拍照片、壁纸、截图、表情包、二次元插画、私密收藏、拍摄视频、下载短视频和动漫剧集**——名称不一、来源不一、体积与时长各异时，系统相册逐张翻找效率极低。
-
-**媒筛（MediaSieve）** 结合**毫秒级元数据智能分桶 + 端侧离线 AI 识别 + 跨文件夹高速移/复 + 全屏极速精分流水线**，让你在几分钟内把数千个混杂媒体整理得井井有条。
-
-## 界面与功能预览
-
-<p align="center">
-  <img src="docs/images/ui_showcase.jpg" alt="MediaSieve UI Showcase" width="100%" />
-</p>
+专为「成千上万张照片、壁纸、截图、表情包、二次元插画、私密收藏、拍摄视频、下载短视频和动漫剧集全部混杂在同一个文件夹」的高痛点场景打造的**离线安卓媒体分类整理工具**。
 
 ---
 
-## 核心功能亮点
+## 核心功能
 
 ### 1. 常用目录固定 & 跨文件夹直接移动/复制
 - **首页目录固定（Pinned Folders）**：在「浏览手机存储选择任意文件夹」时可直接勾选**同时固定到首页**，也可在最近整理、常见目录或整理页顶栏一键固定，常驻首页不被最近记录顶走。
-- **任意跨文件夹移动与复制**：支持在批量网格和全屏精分模式下，直接把图片或视频**移动或复制**到任意相册/存储目录（例如从 `微信图片` 直接移动或复制到 `QQ图片`），自动保留文件修改时间并同步通知系统相册，且完整支持一键撤销。
+- **任意跨文件夹移动与复制**：支持在批量网格和全屏精分模式下，直接把图片或视频**移动或复制**到任意相册/存储目录（例如从 `微信图片` 直接移动或复制到 `QQ图片`），保留文件原始修改时间、同步系统相册且支持整批撤销。
 
 ### 2. 双模式极速整理工作流
 - **智能预筛 + 批量网格（Mode A）**：
@@ -45,7 +25,7 @@
   - 支持按媒体类型、方向比例、画质档位、文件体积、视频时长（含 15–35 分钟番剧档）、EXIF、AI 特征及多关键词/正则（如 `pixiv|twitter`、`/regex/`）多维组合筛选，一键**全选当前结果 → 批量归类或跨目录转移**。
 - **极速全屏精分（Mode B）**：
   - 提前预加载后 3 张图片，支持双指缩放与动图播放；视频内置 **Media3 ExoPlayer** 静音循环播放与 `-10s / +10s / +30s` 极速跳帧预览。
-  - 底部双排自定义快捷分类槽一键秒分，并支持切换**四向快划手势模式**与随时**单步/整批撤销**。
+  - 底部双排自定义快捷分类槽一键秒分，支持切换**四向快划手势模式**与随时**单步/整批撤销**。
 
 ### 3. 本地端侧 AI 辅助识别（100% 离线）
 - 内置离线打包的 Google ML Kit 模型，所有推理均在本机离线完成，结果持久化缓存于本地 Room 数据库：
@@ -74,7 +54,7 @@
 ## 下载与编译
 
 ### 直接安装 APK
-前往 [GitHub Releases](https://github.com/UID000000001/MediaSieve/releases) 下载最新版本的 `MediaSieve-vX.Y.Z-debug.apk`（支持 Android 8.0+ / API 26+）。
+前往 [GitHub Releases](https://github.com/UID000000001/MediaSieve/releases) 下载最新版本的正式签名安装包 `MediaSieve-vX.Y.Z.apk`（支持 Android 8.0+ / API 26+；从 `v1.2.1` 起使用固定正式签名，后续所有版本均支持直接覆盖升级）。
 
 ### 本地从源码构建
 ```bash
