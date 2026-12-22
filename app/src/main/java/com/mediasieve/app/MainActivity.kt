@@ -407,6 +407,7 @@ private fun MediaSieveRoot(
                         onUndoLast = viewModel::undoLastOperation,
                         onToggleDiscreetMode = viewModel::toggleDiscreetMode,
                         onToggleFourWayGesture = viewModel::setFourWayGestureMode,
+                        onShowMessage = viewModel::showMessage,
                         onListChildren = viewModel::listDirectoryChildren,
                         onCreateSubfolder = viewModel::createSubfolder
                     )

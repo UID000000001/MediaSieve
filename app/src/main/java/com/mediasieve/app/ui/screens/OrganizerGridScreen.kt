@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Deselect
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
@@ -305,16 +306,21 @@ fun OrganizerGridScreen(
                             }
                         }
 
+                        val allFilteredSelected = filteredItems.isNotEmpty() &&
+                            filteredItems.all { it.path in uiState.selectedPaths }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedButton(
-                                onClick = onSelectAllFiltered,
+                                onClick = {
+                                    if (allFilteredSelected) onClearSelection() else onSelectAllFiltered()
+                                },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                             ) {
-                                Text("全选", fontSize = 11.sp)
+                                Text(if (allFilteredSelected) "全不选" else "全选", fontSize = 11.sp)
                             }
                             OutlinedButton(
                                 onClick = onInvertSelection,
@@ -497,18 +503,21 @@ fun OrganizerGridScreen(
                 }
 
                 if (filteredItems.isNotEmpty()) {
+                    val allFilteredSelected = filteredItems.all { it.path in uiState.selectedPaths }
                     FilledTonalButton(
-                        onClick = onSelectAllFiltered,
+                        onClick = {
+                            if (allFilteredSelected) onClearSelection() else onSelectAllFiltered()
+                        },
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = colors.surfaceVariant,
-                            contentColor = colors.onSurface
+                            containerColor = if (allFilteredSelected) colors.primaryContainer else colors.surfaceVariant,
+                            contentColor = if (allFilteredSelected) colors.primary else colors.onSurface
                         ),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         Icon(
-                            Icons.Rounded.SelectAll,
-                            contentDescription = "全选当前",
+                            imageVector = if (allFilteredSelected) Icons.Rounded.Deselect else Icons.Rounded.SelectAll,
+                            contentDescription = if (allFilteredSelected) "取消全选" else "全选当前",
                             modifier = Modifier.size(16.dp)
                         )
                     }

@@ -5,9 +5,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Undo
@@ -52,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,34 +65,38 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
+import com.mediasieve.app.data.db.PinnedFolderEntity
+import com.mediasieve.app.data.db.RecentFolderEntity
 import com.mediasieve.app.data.model.CategoryTarget
+import com.mediasieve.app.data.model.FolderSummary
 import com.mediasieve.app.data.model.MediaItem
 import com.mediasieve.app.data.model.MediaType
 import com.mediasieve.app.data.model.SwipeDirection
+import com.mediasieve.app.data.storage.DirectoryEntry
+import com.mediasieve.app.domain.TriageGestureMath
+import com.mediasieve.app.ui.components.CrossFolderTransferSheet
 import com.mediasieve.app.ui.components.VideoTriagePlayer
 import com.mediasieve.app.ui.theme.AmberAccent
-import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
-import com.mediasieve.app.data.db.PinnedFolderEntity
-import com.mediasieve.app.data.db.RecentFolderEntity
-import com.mediasieve.app.data.model.FolderSummary
-import com.mediasieve.app.data.storage.DirectoryEntry
-import com.mediasieve.app.ui.components.CrossFolderTransferSheet
 import com.mediasieve.app.ui.theme.CategoryIcons
 import com.mediasieve.app.ui.theme.LocalAppVisualContext
 import com.mediasieve.app.ui.theme.RoseDanger
 import com.mediasieve.app.ui.theme.VioletSecondary
 import java.io.File
-import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -115,6 +123,7 @@ fun TriageScreen(
     onUndoLast: () -> Unit,
     onToggleDiscreetMode: () -> Unit,
     onToggleFourWayGesture: (Boolean) -> Unit,
+    onShowMessage: (String) -> Unit,
     onListChildren: suspend (String, Boolean) -> List<DirectoryEntry>,
     onCreateSubfolder: suspend (String, String) -> File?
 ) {
@@ -129,6 +138,7 @@ fun TriageScreen(
     var showCrossFolderSheet by remember { mutableStateOf(false) }
     var videoMuted by remember { mutableStateOf(true) }
     var isPeeking by remember { mutableStateOf(false) }
+    var stageSize by remember { mutableStateOf(IntSize.Zero) }
 
     if (showCrossFolderSheet && currentItem != null) {
         CrossFolderTransferSheet(
@@ -377,15 +387,18 @@ fun TriageScreen(
         }
 
         // Main Interactive Media Stage
-        val thresholdPx = 190f
+        val latestCurrentItem by rememberUpdatedState(currentItem)
+        val latestSafeIndex by rememberUpdatedState(safeIndex)
+        val latestItemCount by rememberUpdatedState(items.size)
+        val latestFourWayMode by rememberUpdatedState(fourWayGestureMode)
+        val latestGestureMap by rememberUpdatedState(gestureMap)
+        val latestOnClassify by rememberUpdatedState(onClassifyItem)
+        val latestOnTrash by rememberUpdatedState(onTrashItem)
+        val latestOnIndexChange by rememberUpdatedState(onIndexChange)
+        val latestOnMessage by rememberUpdatedState(onShowMessage)
+
         val activeSwipeDirection: SwipeDirection? = remember(dragX, dragY) {
-            when {
-                abs(dragX) > abs(dragY) && abs(dragX) > 65f ->
-                    if (dragX < 0) SwipeDirection.LEFT else SwipeDirection.RIGHT
-                abs(dragY) > abs(dragX) && abs(dragY) > 65f ->
-                    if (dragY < 0) SwipeDirection.UP else SwipeDirection.DOWN
-                else -> null
-            }
+            TriageGestureMath.resolveActivePreviewDirection(dragX, dragY)
         }
         val tiltDegrees by animateFloatAsState(
             targetValue = (dragX / 42f).coerceIn(-10f, 10f),
@@ -399,47 +412,170 @@ fun TriageScreen(
                 .padding(horizontal = 8.dp, vertical = 4.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(stageBg)
-                .pointerInput(currentItem.path, fourWayGestureMode, zoomScale) {
-                    if (zoomScale > 1.05f) return@pointerInput
-                    detectDragGestures(
-                        onDragEnd = {
-                            val dir = when {
-                                abs(dragX) > abs(dragY) && abs(dragX) >= thresholdPx ->
-                                    if (dragX < 0) SwipeDirection.LEFT else SwipeDirection.RIGHT
-                                abs(dragY) > abs(dragX) && abs(dragY) >= thresholdPx ->
-                                    if (dragY < 0) SwipeDirection.UP else SwipeDirection.DOWN
-                                else -> null
+                .onSizeChanged { stageSize = it }
+                // Double-tap to zoom in (centered around tap point) or reset to 1x
+                .pointerInput(currentItem.path) {
+                    detectTapGestures(
+                        onDoubleTap = { tapPos ->
+                            if (latestCurrentItem.isVideo) return@detectTapGestures
+                            if (zoomScale > TriageGestureMath.ZOOM_ACTIVE_EPSILON) {
+                                zoomScale = TriageGestureMath.MIN_ZOOM
+                                zoomOffset = Offset.Zero
+                            } else {
+                                val targetScale = 2.5f
+                                zoomScale = targetScale
+                                val centerX = stageSize.width / 2f
+                                val centerY = stageSize.height / 2f
+                                val rawOffsetX = (centerX - tapPos.x) * (targetScale - 1f)
+                                val rawOffsetY = (centerY - tapPos.y) * (targetScale - 1f)
+                                val clamped = TriageGestureMath.applyZoomedPan(
+                                    currentX = 0f,
+                                    currentY = 0f,
+                                    panScreenX = rawOffsetX,
+                                    panScreenY = rawOffsetY,
+                                    scale = targetScale,
+                                    containerWidth = stageSize.width.toFloat(),
+                                    containerHeight = stageSize.height.toFloat()
+                                )
+                                zoomOffset = Offset(clamped.x, clamped.y)
                             }
-                            if (dir != null) {
-                                if (fourWayGestureMode) {
-                                    val bound = gestureMap[dir]
-                                    if (bound != null) {
-                                        onClassifyItem(currentItem, bound)
-                                    } else if (dir == SwipeDirection.DOWN) {
-                                        onTrashItem(currentItem)
+                        }
+                    )
+                }
+                // Unified conflict-free gesture handler on the UNSCALED stage:
+                // 1) 2-finger pinch zoom + 1:1 pan
+                // 2) 1-finger 1:1 screen-pixel panning while zoomed (> 1x)
+                // 3) 1-finger 4-way classify swipe OR normal browse/trash swipe at 1x zoom
+                .pointerInput(currentItem.path) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+
+                        val touchSlop = viewConfiguration.touchSlop
+                        var totalDragX = 0f
+                        var totalDragY = 0f
+                        var pastTouchSlop = false
+                        var wasMultiTouch = false
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            // Yield only if a child control (e.g., video seekbar Slider) consumed drag movement
+                            if (event.changes.any { it.isConsumed && it.positionChanged() }) {
+                                dragX = 0f
+                                dragY = 0f
+                                break
+                            }
+
+                            val pressedCount = event.changes.count { it.pressed }
+                            if (pressedCount == 0) {
+                                if (!wasMultiTouch &&
+                                    zoomScale <= TriageGestureMath.ZOOM_ACTIVE_EPSILON &&
+                                    pastTouchSlop
+                                ) {
+                                    val threshold = TriageGestureMath.computeSwipeThreshold(
+                                        stageSize.width.toFloat()
+                                    )
+                                    val dir = TriageGestureMath.resolveSwipeDirection(
+                                        totalDragX = totalDragX,
+                                        totalDragY = totalDragY,
+                                        thresholdPx = threshold
+                                    )
+                                    if (dir != null) {
+                                        val itemNow = latestCurrentItem
+                                        val idxNow = latestSafeIndex
+                                        val totalNow = latestItemCount
+                                        if (latestFourWayMode) {
+                                            val bound = latestGestureMap[dir]
+                                            when {
+                                                bound != null -> latestOnClassify(itemNow, bound)
+                                                dir == SwipeDirection.DOWN -> latestOnTrash(itemNow)
+                                                else -> latestOnMessage(
+                                                    "${dir.label}暂未绑定分类，可在「分类目标管理」中绑定"
+                                                )
+                                            }
+                                        } else {
+                                            when (dir) {
+                                                SwipeDirection.UP -> latestOnTrash(itemNow)
+                                                SwipeDirection.LEFT -> {
+                                                    if (idxNow < totalNow - 1) {
+                                                        latestOnIndexChange(idxNow + 1)
+                                                    } else {
+                                                        latestOnMessage("已是当前列表最后一项")
+                                                    }
+                                                }
+                                                SwipeDirection.RIGHT -> {
+                                                    if (idxNow > 0) {
+                                                        latestOnIndexChange(idxNow - 1)
+                                                    } else {
+                                                        latestOnMessage("已是当前列表第一项")
+                                                    }
+                                                }
+                                                SwipeDirection.DOWN -> showMetadataPanel = !showMetadataPanel
+                                            }
+                                        }
                                     }
-                                } else {
-                                    when (dir) {
-                                        SwipeDirection.UP -> onTrashItem(currentItem)
-                                        SwipeDirection.LEFT -> if (safeIndex < items.lastIndex) onIndexChange(safeIndex + 1)
-                                        SwipeDirection.RIGHT -> if (safeIndex > 0) onIndexChange(safeIndex - 1)
-                                        SwipeDirection.DOWN -> showMetadataPanel = !showMetadataPanel
+                                }
+                                dragX = 0f
+                                dragY = 0f
+                                break
+                            }
+
+                            if (pressedCount >= 2 && !latestCurrentItem.isVideo) {
+                                wasMultiTouch = true
+                                dragX = 0f
+                                dragY = 0f
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                val nextScale = (zoomScale * zoomChange).coerceIn(
+                                    TriageGestureMath.MIN_ZOOM,
+                                    TriageGestureMath.MAX_ZOOM
+                                )
+                                zoomScale = nextScale
+                                val clamped = TriageGestureMath.applyZoomedPan(
+                                    currentX = zoomOffset.x,
+                                    currentY = zoomOffset.y,
+                                    panScreenX = panChange.x,
+                                    panScreenY = panChange.y,
+                                    scale = nextScale,
+                                    containerWidth = stageSize.width.toFloat(),
+                                    containerHeight = stageSize.height.toFloat()
+                                )
+                                zoomOffset = Offset(clamped.x, clamped.y)
+                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                            } else if (pressedCount == 1) {
+                                val change = event.changes.first { it.pressed }
+                                val delta = change.positionChange()
+                                totalDragX += delta.x
+                                totalDragY += delta.y
+                                if (!pastTouchSlop && hypot(totalDragX, totalDragY) > touchSlop) {
+                                    pastTouchSlop = true
+                                }
+
+                                if (pastTouchSlop && !wasMultiTouch) {
+                                    if (zoomScale > TriageGestureMath.ZOOM_ACTIVE_EPSILON &&
+                                        !latestCurrentItem.isVideo
+                                    ) {
+                                        // 1:1 physical screen-pixel panning while zoomed
+                                        val clamped = TriageGestureMath.applyZoomedPan(
+                                            currentX = zoomOffset.x,
+                                            currentY = zoomOffset.y,
+                                            panScreenX = delta.x,
+                                            panScreenY = delta.y,
+                                            scale = zoomScale,
+                                            containerWidth = stageSize.width.toFloat(),
+                                            containerHeight = stageSize.height.toFloat()
+                                        )
+                                        zoomOffset = Offset(clamped.x, clamped.y)
+                                        change.consume()
+                                    } else {
+                                        // Card swipe (4-way classify or normal browse/trash)
+                                        dragX = totalDragX
+                                        dragY = totalDragY
+                                        change.consume()
                                     }
                                 }
                             }
-                            dragX = 0f
-                            dragY = 0f
-                        },
-                        onDragCancel = {
-                            dragX = 0f
-                            dragY = 0f
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            dragX += dragAmount.x
-                            dragY += dragAmount.y
                         }
-                    )
+                    }
                 },
             contentAlignment = Alignment.Center
         ) {
@@ -474,29 +610,6 @@ fun TriageScreen(
                                 scaleY = zoomScale
                                 translationX = zoomOffset.x
                                 translationY = zoomOffset.y
-                            }
-                            .pointerInput(currentItem.path) {
-                                detectTransformGestures { _, pan, zoom, _ ->
-                                    val nextScale = (zoomScale * zoom).coerceIn(1f, 4.5f)
-                                    zoomScale = nextScale
-                                    zoomOffset = if (nextScale > 1.05f) {
-                                        Offset(zoomOffset.x + pan.x, zoomOffset.y + pan.y)
-                                    } else {
-                                        Offset.Zero
-                                    }
-                                }
-                            }
-                            .pointerInput(currentItem.path) {
-                                detectTapGestures(
-                                    onDoubleTap = {
-                                        if (zoomScale > 1.1f) {
-                                            zoomScale = 1f
-                                            zoomOffset = Offset.Zero
-                                        } else {
-                                            zoomScale = 2.4f
-                                        }
-                                    }
-                                )
                             }
                     )
                 }
