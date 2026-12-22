@@ -64,6 +64,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.rounded.Info
+import com.mediasieve.app.BuildConfig
 import com.mediasieve.app.data.db.PinnedFolderEntity
 import com.mediasieve.app.data.db.RecentFolderEntity
 import com.mediasieve.app.data.model.CategoryTarget
@@ -106,6 +108,7 @@ fun HomeScreen(
     onNavigateHistory: () -> Unit,
     onNavigatePrivacy: () -> Unit,
     onNavigateAppearance: () -> Unit,
+    onNavigateAbout: () -> Unit,
     onListChildren: suspend (String, Boolean) -> List<DirectoryEntry>,
     onCreateSubfolder: suspend (String, String) -> File?
 ) {
@@ -649,6 +652,49 @@ fun HomeScreen(
                             onClick = { onOpenFolder(folder.path, scanRecursive) }
                         )
                     }
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.surface)
+                        .clickable(onClick = onNavigateAbout)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "关于媒筛 · 检查更新与法律免责 (v${BuildConfig.VERSION_NAME})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "项目开源地址 · 作者首页 · 用户协议 · 隐私政策 · 免责声明",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
 

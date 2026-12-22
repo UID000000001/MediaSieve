@@ -77,6 +77,9 @@ import com.mediasieve.app.ui.components.CategoryEditorDialog
 import com.mediasieve.app.ui.components.CategoryPickerSheet
 import com.mediasieve.app.ui.components.FilterBottomSheet
 import com.mediasieve.app.ui.components.MediaGridTile
+import com.mediasieve.app.data.db.PinnedFolderEntity
+import com.mediasieve.app.data.db.RecentFolderEntity
+import com.mediasieve.app.ui.components.CrossFolderTransferSheet
 import com.mediasieve.app.ui.theme.CategoryIcons
 import com.mediasieve.app.ui.theme.LocalAppVisualContext
 import com.mediasieve.app.ui.theme.RoseDanger
@@ -91,6 +94,8 @@ fun OrganizerGridScreen(
     filteredItems: List<MediaItem>,
     bucketCounts: Map<SmartBucket, Int>,
     categories: List<CategoryTarget>,
+    pinnedFolders: List<PinnedFolderEntity>,
+    recentFolders: List<RecentFolderEntity>,
     isCurrentFolderPinned: Boolean,
     isCopyMode: Boolean,
     disguisePrivateNames: Boolean,
@@ -106,6 +111,7 @@ fun OrganizerGridScreen(
     onInvertSelection: () -> Unit,
     onClearSelection: () -> Unit,
     onClassifySelected: (CategoryTarget) -> Unit,
+    onTransferSelectedToFolder: (String, Boolean, Boolean) -> Unit,
     onTrashSelected: () -> Unit,
     onStartAiScan: () -> Unit,
     onStopAiScan: () -> Unit,
@@ -122,6 +128,7 @@ fun OrganizerGridScreen(
 
     var showFilterSheet by remember { mutableStateOf(false) }
     var showCategoryPicker by remember { mutableStateOf(false) }
+    var showCrossFolderSheet by remember { mutableStateOf(false) }
     var showCreateCategory by remember { mutableStateOf(false) }
 
     val selectionMode = uiState.selectedPaths.isNotEmpty()
@@ -147,7 +154,24 @@ fun OrganizerGridScreen(
             onToggleCopyMode = onToggleCopyMode,
             onSelectCategory = onClassifySelected,
             onCreateNewCategory = { showCreateCategory = true },
+            onOpenCrossFolderTransfer = { showCrossFolderSheet = true },
             onDismiss = { showCategoryPicker = false }
+        )
+    }
+
+    if (showCrossFolderSheet) {
+        CrossFolderTransferSheet(
+            itemCount = uiState.selectedPaths.size,
+            currentFolderPath = uiState.currentFolderPath,
+            defaultCopyMode = isCopyMode,
+            pinnedFolders = pinnedFolders,
+            quickFolders = uiState.quickFolders,
+            recentFolders = recentFolders,
+            storageRootPath = storageRootPath,
+            onListChildren = onListChildren,
+            onCreateSubfolder = onCreateSubfolder,
+            onExecuteTransfer = onTransferSelectedToFolder,
+            onDismiss = { showCrossFolderSheet = false }
         )
     }
 
@@ -283,36 +307,44 @@ fun OrganizerGridScreen(
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedButton(
                                 onClick = onSelectAllFiltered,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                             ) {
-                                Text("全选", fontSize = 12.sp)
+                                Text("全选", fontSize = 11.sp)
                             }
                             OutlinedButton(
                                 onClick = onInvertSelection,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                             ) {
-                                Text("反选", fontSize = 12.sp)
+                                Text("反选", fontSize = 11.sp)
                             }
                             Button(
-                                onClick = { showCategoryPicker = true },
+                                onClick = { showCrossFolderSheet = true },
                                 modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
                             ) {
                                 Icon(
                                     Icons.AutoMirrored.Rounded.DriveFileMove,
                                     contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    if (isCopyMode) "复制到分类" else "移动到分类",
-                                    fontWeight = FontWeight.SemiBold
+                                    "跨目录移/复",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
                                 )
+                            }
+                            FilledTonalButton(
+                                onClick = { showCategoryPicker = true },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Text("分类", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                             FilledTonalButton(
                                 onClick = onTrashSelected,
@@ -320,7 +352,7 @@ fun OrganizerGridScreen(
                                     containerColor = RoseDanger.copy(alpha = 0.18f),
                                     contentColor = RoseDanger
                                 ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                             ) {
                                 Icon(
                                     Icons.Rounded.DeleteOutline,

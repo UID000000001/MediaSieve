@@ -70,6 +70,7 @@ fun CategoryPickerSheet(
     onToggleCopyMode: (Boolean) -> Unit,
     onSelectCategory: (CategoryTarget) -> Unit,
     onCreateNewCategory: () -> Unit,
+    onOpenCrossFolderTransfer: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -103,6 +104,22 @@ fun CategoryPickerSheet(
                         checked = isCopyMode,
                         onCheckedChange = onToggleCopyMode
                     )
+                }
+            }
+
+            if (onOpenCrossFolderTransfer != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onOpenCrossFolderTransfer()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("跨文件夹移动 / 复制到任意目录（如微信→QQ）")
                 }
             }
 

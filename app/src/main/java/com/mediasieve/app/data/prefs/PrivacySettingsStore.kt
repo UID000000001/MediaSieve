@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -53,7 +54,9 @@ data class AppSettings(
     val backgroundExtractedColors: List<Long> = emptyList(),
     val backgroundScrimAlpha: Float = 0.42f,
     val backgroundBlurDp: Float = 6f,
-    val cardOpacity: Float = 0.86f
+    val cardOpacity: Float = 0.86f,
+    // Legal Consent (-1 while loading, 0 if not yet accepted)
+    val legalConsentAcceptedVersion: Int = -1
 ) {
     val hasSecurityQuestion: Boolean
         get() = securityQuestion.isNotBlank() && securityAnswerSalt.isNotBlank() && securityAnswerHash.isNotBlank()
@@ -105,6 +108,8 @@ class PrivacySettingsStore(private val context: Context) {
         val BACKGROUND_SCRIM_ALPHA = floatPreferencesKey("background_scrim_alpha")
         val BACKGROUND_BLUR_DP = floatPreferencesKey("background_blur_dp")
         val CARD_OPACITY = floatPreferencesKey("card_opacity")
+
+        val LEGAL_CONSENT_VERSION = intPreferencesKey("legal_consent_version")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -148,7 +153,8 @@ class PrivacySettingsStore(private val context: Context) {
             backgroundExtractedColors = extractedList,
             backgroundScrimAlpha = prefs[Keys.BACKGROUND_SCRIM_ALPHA] ?: 0.42f,
             backgroundBlurDp = prefs[Keys.BACKGROUND_BLUR_DP] ?: 6f,
-            cardOpacity = prefs[Keys.CARD_OPACITY] ?: 0.86f
+            cardOpacity = prefs[Keys.CARD_OPACITY] ?: 0.86f,
+            legalConsentAcceptedVersion = prefs[Keys.LEGAL_CONSENT_VERSION] ?: 0
         )
     }
 
@@ -312,5 +318,9 @@ class PrivacySettingsStore(private val context: Context) {
 
     suspend fun setCardOpacity(opacity: Float) {
         context.settingsDataStore.edit { it[Keys.CARD_OPACITY] = opacity.coerceIn(0.55f, 1.0f) }
+    }
+
+    suspend fun acceptLegalConsent(version: Int) {
+        context.settingsDataStore.edit { it[Keys.LEGAL_CONSENT_VERSION] = version }
     }
 }

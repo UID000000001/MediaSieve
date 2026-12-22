@@ -52,6 +52,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
+import com.mediasieve.app.BuildConfig
+import com.mediasieve.app.data.legal.LegalDocuments
+import com.mediasieve.app.data.update.UpdateCheckResult
+import com.mediasieve.app.data.update.UpdateChecker
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -85,6 +89,8 @@ data class WorkspaceUiState(
     val isRecoveryResetStepOpen: Boolean = false,
     val latestGeneratedRecoveryCode: String? = null,
     val isImportingBackground: Boolean = false,
+    val isCheckingUpdate: Boolean = false,
+    val updateCheckResult: UpdateCheckResult? = null,
     val snackbarMessage: String? = null
 )
 
@@ -600,6 +606,121 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val summary = buildString {
                 append("$verb ${records.size} 项 → 「$displayCatName」")
                 if (category.createNoMedia) append(" (.nomedia)")
+                if (skippedCount > 0) append(" · 跳过 $skippedCount")
+                if (failedCount > 0) append(" · 失败 $failedCount")
+            }
+            showMessage(summary)
+        }
+    }
+
+    fun transferSingleItemToFolder(
+        item: MediaItem,
+        targetDirPath: String,
+        isCopy: Boolean,
+        ensureNoMedia: Boolean
+    ) {
+        transferItemsToFolder(listOf(item), targetDirPath, isCopy, ensureNoMedia)
+    }
+
+    fun transferSelectedToFolder(
+        targetDirPath: String,
+        isCopy: Boolean,
+        ensureNoMedia: Boolean
+    ) {
+        val selected = _uiState.value.selectedPaths
+        if (selected.isEmpty()) return
+        val targets = _uiState.value.allItems.filter { it.path in selected }
+        transferItemsToFolder(targets, targetDirPath, isCopy, ensureNoMedia)
+    }
+
+    fun transferItemsToFolder(
+        items: List<MediaItem>,
+        targetDirPath: String,
+        isCopy: Boolean,
+        ensureNoMedia: Boolean
+    ) {
+        if (items.isEmpty()) return
+        val prefs = settings.value
+        val policy = prefs.conflictPolicy
+        val batchId = UUID.randomUUID().toString()
+        val targetDir = File(targetDirPath)
+        val folderLabel = targetDir.name.ifBlank { targetDirPath }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBatchOperating = items.size > 1,
+                    batchDone = 0,
+                    batchTotal = items.size
+                )
+            }
+
+            val movedPaths = HashSet<String>()
+            val processedPaths = HashSet<String>()
+            val records = ArrayList<OperationEntity>(items.size)
+            var skippedCount = 0
+            var failedCount = 0
+
+            withContext(Dispatchers.IO) {
+                items.forEachIndexed { idx, item ->
+                    when (
+                        val outcome = fileOps.moveOrCopy(
+                            sourceFile = File(item.path),
+                            targetDir = targetDir,
+                            isCopy = isCopy,
+                            conflictPolicy = policy,
+                            ensureNoMedia = ensureNoMedia
+                        )
+                    ) {
+                        is FileOpOutcome.Success -> {
+                            processedPaths.add(item.path)
+                            if (!isCopy) movedPaths.add(item.path)
+                            records.add(
+                                OperationEntity(
+                                    batchId = batchId,
+                                    action = if (isCopy) OperationAction.COPY.name else OperationAction.MOVE.name,
+                                    sourcePath = outcome.sourcePath,
+                                    destinationPath = outcome.destinationPath,
+                                    categoryName = "目录: $folderLabel",
+                                    sizeBytes = outcome.sizeBytes,
+                                    originalLastModifiedMs = outcome.originalLastModifiedMs,
+                                    timestampMs = System.currentTimeMillis()
+                                )
+                            )
+                        }
+                        is FileOpOutcome.Skipped -> skippedCount++
+                        is FileOpOutcome.Failure -> failedCount++
+                    }
+                    if (items.size > 1) {
+                        _uiState.update { it.copy(batchDone = idx + 1) }
+                    }
+                }
+                if (records.isNotEmpty()) {
+                    db.operationDao().insertAll(records)
+                }
+            }
+
+            _uiState.update { state ->
+                val remaining = if (movedPaths.isEmpty()) {
+                    state.allItems
+                } else {
+                    state.allItems.filterNot { it.path in movedPaths }
+                }
+                val newFilteredCount = FilterEngine.apply(remaining, state.filterState).size
+                val clampedIndex = if (newFilteredCount == 0) 0 else state.triageIndex.coerceAtMost(newFilteredCount - 1)
+                state.copy(
+                    allItems = remaining,
+                    selectedPaths = state.selectedPaths - processedPaths,
+                    triageIndex = clampedIndex,
+                    sessionOrganizedCount = state.sessionOrganizedCount + records.size,
+                    isBatchOperating = false
+                )
+            }
+
+            val verb = if (isCopy) "已复制" else "已移动"
+            val summary = buildString {
+                append("$verb ${records.size} 项 → 「$folderLabel」")
+                if (ensureNoMedia) append(" (.nomedia)")
                 if (skippedCount > 0) append(" · 跳过 $skippedCount")
                 if (failedCount > 0) append(" · 失败 $failedCount")
             }
@@ -1194,6 +1315,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setCardOpacity(opacity: Float) {
         viewModelScope.launch { settingsStore.setCardOpacity(opacity) }
+    }
+
+    // ==================== Update Checker & Legal Consent ====================
+
+    fun checkForUpdates() {
+        if (_uiState.value.isCheckingUpdate) return
+        _uiState.update { it.copy(isCheckingUpdate = true, updateCheckResult = null) }
+        viewModelScope.launch {
+            val result = UpdateChecker.checkLatestRelease(BuildConfig.VERSION_NAME)
+            _uiState.update {
+                it.copy(
+                    isCheckingUpdate = false,
+                    updateCheckResult = result
+                )
+            }
+            when (result) {
+                is UpdateCheckResult.UpToDate -> showMessage("当前已是最新版本 (v${result.currentVersion})")
+                is UpdateCheckResult.Error -> showMessage(result.message)
+                is UpdateCheckResult.UpdateAvailable -> showMessage("发现新版本 ${result.latest.tagName}！")
+            }
+        }
+    }
+
+    fun dismissUpdateResult() {
+        _uiState.update { it.copy(updateCheckResult = null) }
+    }
+
+    fun acceptLegalConsent() {
+        viewModelScope.launch {
+            settingsStore.acceptLegalConsent(LegalDocuments.CURRENT_CONSENT_VERSION)
+        }
     }
 
     fun clearOperationHistory() {

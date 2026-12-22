@@ -18,6 +18,9 @@
     <!-- Biometric unlock for private vault -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
+    <!-- Used strictly when user manually triggers GitHub Release update check -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:name=".MediaSieveApp"
         android:allowBackup="false"

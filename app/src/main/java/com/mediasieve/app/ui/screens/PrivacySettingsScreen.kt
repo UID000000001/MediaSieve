@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhonelinkLock
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mediasieve.app.BuildConfig
 import com.mediasieve.app.data.model.ConflictPolicy
 import com.mediasieve.app.data.prefs.AppSettings
 import com.mediasieve.app.ui.theme.LocalAppVisualContext
@@ -78,6 +80,7 @@ fun PrivacySettingsScreen(
     latestGeneratedRecoveryCode: String?,
     onBack: () -> Unit,
     onNavigateAppearance: () -> Unit,
+    onNavigateAbout: () -> Unit,
     onSetPin: (String) -> Unit,
     onClearPin: () -> Unit,
     onSetBiometric: (Boolean) -> Unit,
@@ -237,6 +240,43 @@ fun PrivacySettingsScreen(
                         Text("外观、浅深色模式与自定义背景", style = MaterialTheme.typography.titleMedium)
                         Text(
                             "切换白天/夜间主题、设置壁纸并自动取色与自适应对比度",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = colors.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Quick link to About, Update Checker, Repo/Author & Legal Docs
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(colors.surface)
+                        .clickable(onClick = onNavigateAbout)
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "关于媒筛 · 检查更新与免责声明 (v${BuildConfig.VERSION_NAME})",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            "检测 GitHub 新版本、查看项目仓库/作者首页、用户协议与隐私政策",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant
                         )

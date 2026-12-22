@@ -37,7 +37,10 @@ import androidx.fragment.app.FragmentActivity
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.mediasieve.app.data.legal.LegalDocuments
+import com.mediasieve.app.ui.components.FirstLaunchLegalConsentDialog
 import com.mediasieve.app.ui.components.PinLockOverlay
+import com.mediasieve.app.ui.screens.AboutAndLegalScreen
 import com.mediasieve.app.ui.screens.AppearanceScreen
 import com.mediasieve.app.ui.screens.CategoriesScreen
 import com.mediasieve.app.ui.screens.HistoryScreen
@@ -59,6 +62,7 @@ private object Routes {
     const val HISTORY = "history"
     const val PRIVACY = "privacy"
     const val APPEARANCE = "appearance"
+    const val ABOUT = "about"
 }
 
 class MainActivity : FragmentActivity() {
@@ -87,7 +91,6 @@ class MainActivity : FragmentActivity() {
             val settings by viewModel.settings.collectAsState()
             var resolvedDark by remember { mutableStateOf(true) }
 
-            // Dynamically adapt system status/nav bar icon contrast for Light vs Dark mode
             LaunchedEffect(resolvedDark) {
                 val style = if (resolvedDark) {
                     SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -97,7 +100,6 @@ class MainActivity : FragmentActivity() {
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
 
-            // Dynamically apply FLAG_SECURE when user toggles anti-screenshot / recents hiding
             LaunchedEffect(settings.flagSecureEnabled) {
                 if (settings.flagSecureEnabled) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -119,8 +121,10 @@ class MainActivity : FragmentActivity() {
                         onPickBackgroundImage = {
                             backgroundImagePicker.launch(arrayOf("image/*"))
                         },
+                        onOpenExternalUrl = { url -> openExternalUrl(url) },
                         onTriggerBiometric = { title -> showBiometricPrompt(title) },
-                        onTriggerDeviceCredentialRecovery = { showDeviceCredentialRecoveryPrompt() }
+                        onTriggerDeviceCredentialRecovery = { showDeviceCredentialRecoveryPrompt() },
+                        onExitApp = { finishAffinity() }
                     )
                 }
             }
@@ -130,6 +134,17 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshStoragePermission()
+    }
+
+    private fun openExternalUrl(url: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        }.onFailure {
+            viewModel.showMessage("无法打开浏览器，请复制链接手动访问：$url")
+        }
     }
 
     private fun requestStorageAccess() {
@@ -188,10 +203,6 @@ class MainActivity : FragmentActivity() {
         prompt.authenticate(info)
     }
 
-    /**
-     * Launches Android native system lock-screen verification (PIN / Pattern / Password / Biometric)
-     * to reset a forgotten MediaSieve app PIN without wiping any user data.
-     */
     @Suppress("DEPRECATION")
     private fun showDeviceCredentialRecoveryPrompt() {
         if (!isDeviceSecure()) {
@@ -242,8 +253,10 @@ private fun MediaSieveRoot(
     deviceHasLockScreen: Boolean,
     onRequestStoragePermission: () -> Unit,
     onPickBackgroundImage: () -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
     onTriggerBiometric: (String) -> Unit,
-    onTriggerDeviceCredentialRecovery: () -> Unit
+    onTriggerDeviceCredentialRecovery: () -> Unit,
+    onExitApp: () -> Unit
 ) {
     val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsState()
@@ -317,6 +330,7 @@ private fun MediaSieveRoot(
                         onNavigateHistory = { navController.navigate(Routes.HISTORY) },
                         onNavigatePrivacy = { navController.navigate(Routes.PRIVACY) },
                         onNavigateAppearance = { navController.navigate(Routes.APPEARANCE) },
+                        onNavigateAbout = { navController.navigate(Routes.ABOUT) },
                         onListChildren = viewModel::listDirectoryChildren,
                         onCreateSubfolder = viewModel::createSubfolder
                     )
@@ -328,6 +342,8 @@ private fun MediaSieveRoot(
                         filteredItems = filteredItems,
                         bucketCounts = bucketCounts,
                         categories = visibleCategories,
+                        pinnedFolders = pinnedFolders,
+                        recentFolders = recentFolders,
                         isCurrentFolderPinned = isCurrentFolderPinned,
                         isCopyMode = settings.copyInsteadOfMove,
                         disguisePrivateNames = settings.disguisePrivateNames,
@@ -354,6 +370,7 @@ private fun MediaSieveRoot(
                         onInvertSelection = viewModel::invertSelectionFiltered,
                         onClearSelection = viewModel::clearSelection,
                         onClassifySelected = viewModel::classifySelectedItems,
+                        onTransferSelectedToFolder = viewModel::transferSelectedToFolder,
                         onTrashSelected = viewModel::trashSelectedItems,
                         onStartAiScan = { viewModel.startAiScan(onlyFiltered = false) },
                         onStopAiScan = viewModel::stopAiScan,
@@ -371,8 +388,13 @@ private fun MediaSieveRoot(
                     TriageScreen(
                         items = filteredItems,
                         currentIndex = uiState.triageIndex,
+                        currentFolderPath = uiState.currentFolderPath,
                         sessionOrganizedCount = uiState.sessionOrganizedCount,
                         categories = visibleCategories,
+                        pinnedFolders = pinnedFolders,
+                        quickFolders = uiState.quickFolders,
+                        recentFolders = recentFolders,
+                        storageRootPath = viewModel.storageRootPath(),
                         discreetMode = uiState.discreetMode,
                         disguisePrivateNames = settings.disguisePrivateNames,
                         isCopyMode = settings.copyInsteadOfMove,
@@ -380,10 +402,13 @@ private fun MediaSieveRoot(
                         onBack = { navController.popBackStack() },
                         onIndexChange = viewModel::setTriageIndex,
                         onClassifyItem = viewModel::classifySingleItem,
+                        onTransferItemToFolder = viewModel::transferSingleItemToFolder,
                         onTrashItem = viewModel::trashSingleItem,
                         onUndoLast = viewModel::undoLastOperation,
                         onToggleDiscreetMode = viewModel::toggleDiscreetMode,
-                        onToggleFourWayGesture = viewModel::setFourWayGestureMode
+                        onToggleFourWayGesture = viewModel::setFourWayGestureMode,
+                        onListChildren = viewModel::listDirectoryChildren,
+                        onCreateSubfolder = viewModel::createSubfolder
                     )
                 }
 
@@ -438,6 +463,7 @@ private fun MediaSieveRoot(
                         latestGeneratedRecoveryCode = uiState.latestGeneratedRecoveryCode,
                         onBack = { navController.popBackStack() },
                         onNavigateAppearance = { navController.navigate(Routes.APPEARANCE) },
+                        onNavigateAbout = { navController.navigate(Routes.ABOUT) },
                         onSetPin = viewModel::savePin,
                         onClearPin = viewModel::clearPin,
                         onSetBiometric = viewModel::setBiometricEnabled,
@@ -474,11 +500,32 @@ private fun MediaSieveRoot(
                         onSetCardOpacity = viewModel::setCardOpacity
                     )
                 }
+
+                composable(Routes.ABOUT) {
+                    AboutAndLegalScreen(
+                        isCheckingUpdate = uiState.isCheckingUpdate,
+                        updateResult = uiState.updateCheckResult,
+                        onBack = { navController.popBackStack() },
+                        onCheckForUpdate = viewModel::checkForUpdates,
+                        onDismissUpdateResult = viewModel::dismissUpdateResult,
+                        onOpenUrl = onOpenExternalUrl,
+                        onNotifyCopied = viewModel::showMessage
+                    )
+                }
             }
         }
 
+        // First-launch Legal Agreement, Privacy Policy & Disclaimer Consent Gate
+        val needsLegalConsent = settings.legalConsentAcceptedVersion in 0 until LegalDocuments.CURRENT_CONSENT_VERSION
+        if (needsLegalConsent) {
+            FirstLaunchLegalConsentDialog(
+                onAccept = viewModel::acceptLegalConsent,
+                onDeclineAndExit = onExitApp
+            )
+        }
+
         // Full-app PIN/Biometric Launch Lock OR On-Demand Private Unlock Gate with Dual Recovery
-        val showLock = uiState.isAppLocked || uiState.unlockPromptTitle != null
+        val showLock = (uiState.isAppLocked || uiState.unlockPromptTitle != null) && !needsLegalConsent
         if (showLock && settings.hasPin) {
             val lockTitle = uiState.unlockPromptTitle ?: "媒筛隐私保护已锁定"
             val biometricAllowed = settings.biometricEnabled && canUseBiometrics

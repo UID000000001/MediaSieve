@@ -77,6 +77,12 @@ import com.mediasieve.app.data.model.MediaType
 import com.mediasieve.app.data.model.SwipeDirection
 import com.mediasieve.app.ui.components.VideoTriagePlayer
 import com.mediasieve.app.ui.theme.AmberAccent
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import com.mediasieve.app.data.db.PinnedFolderEntity
+import com.mediasieve.app.data.db.RecentFolderEntity
+import com.mediasieve.app.data.model.FolderSummary
+import com.mediasieve.app.data.storage.DirectoryEntry
+import com.mediasieve.app.ui.components.CrossFolderTransferSheet
 import com.mediasieve.app.ui.theme.CategoryIcons
 import com.mediasieve.app.ui.theme.LocalAppVisualContext
 import com.mediasieve.app.ui.theme.RoseDanger
@@ -90,8 +96,13 @@ import kotlin.math.roundToInt
 fun TriageScreen(
     items: List<MediaItem>,
     currentIndex: Int,
+    currentFolderPath: String?,
     sessionOrganizedCount: Int,
     categories: List<CategoryTarget>,
+    pinnedFolders: List<PinnedFolderEntity>,
+    quickFolders: List<FolderSummary>,
+    recentFolders: List<RecentFolderEntity>,
+    storageRootPath: String,
     discreetMode: Boolean,
     disguisePrivateNames: Boolean,
     isCopyMode: Boolean,
@@ -99,10 +110,13 @@ fun TriageScreen(
     onBack: () -> Unit,
     onIndexChange: (Int) -> Unit,
     onClassifyItem: (MediaItem, CategoryTarget) -> Unit,
+    onTransferItemToFolder: (MediaItem, String, Boolean, Boolean) -> Unit,
     onTrashItem: (MediaItem) -> Unit,
     onUndoLast: () -> Unit,
     onToggleDiscreetMode: () -> Unit,
-    onToggleFourWayGesture: (Boolean) -> Unit
+    onToggleFourWayGesture: (Boolean) -> Unit,
+    onListChildren: suspend (String, Boolean) -> List<DirectoryEntry>,
+    onCreateSubfolder: suspend (String, String) -> File?
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -112,8 +126,27 @@ fun TriageScreen(
     val currentItem = items.getOrNull(safeIndex)
 
     var showMetadataPanel by remember { mutableStateOf(false) }
+    var showCrossFolderSheet by remember { mutableStateOf(false) }
     var videoMuted by remember { mutableStateOf(true) }
     var isPeeking by remember { mutableStateOf(false) }
+
+    if (showCrossFolderSheet && currentItem != null) {
+        CrossFolderTransferSheet(
+            itemCount = 1,
+            currentFolderPath = currentFolderPath,
+            defaultCopyMode = isCopyMode,
+            pinnedFolders = pinnedFolders,
+            quickFolders = quickFolders,
+            recentFolders = recentFolders,
+            storageRootPath = storageRootPath,
+            onListChildren = onListChildren,
+            onCreateSubfolder = onCreateSubfolder,
+            onExecuteTransfer = { targetDir, copy, noMedia ->
+                onTransferItemToFolder(currentItem, targetDir, copy, noMedia)
+            },
+            onDismiss = { showCrossFolderSheet = false }
+        )
+    }
 
     var zoomScale by remember(currentItem?.path) { mutableFloatStateOf(1f) }
     var zoomOffset by remember(currentItem?.path) { mutableStateOf(Offset.Zero) }
@@ -598,7 +631,7 @@ fun TriageScreen(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     QuickNavChip(
@@ -612,9 +645,35 @@ fun TriageScreen(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
+                            .background(colors.primaryContainer)
+                            .clickable { showCrossFolderSheet = true }
+                            .padding(vertical = 9.dp, horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.DriveFileMove,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "跨目录",
+                            color = colors.onPrimaryContainer,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            maxLines = 1
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
                             .background(RoseDanger.copy(alpha = 0.16f))
                             .clickable { onTrashItem(currentItem) }
-                            .padding(vertical = 9.dp),
+                            .padding(vertical = 9.dp, horizontal = 8.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -622,14 +681,15 @@ fun TriageScreen(
                             Icons.Rounded.DeleteOutline,
                             contentDescription = null,
                             tint = RoseDanger,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "移入回收站",
+                            text = "回收站",
                             color = RoseDanger,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp
+                            fontSize = 12.sp,
+                            maxLines = 1
                         )
                     }
 
