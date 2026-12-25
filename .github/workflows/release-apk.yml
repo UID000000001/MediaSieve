@@ -1,4 +1,4 @@
-name: Build and Release Android APK
+name: Build and Release Rayline (Android + Windows)
 
 on:
   push:
@@ -7,15 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v1.3.0)'
+        description: 'Release tag name (e.g. v1.4.0)'
         required: true
-        default: 'v1.3.0'
+        default: 'v1.4.0'
 
 permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  build-android:
+    name: Build Signed Android APK
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -31,7 +32,7 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Run unit tests
+      - name: Run Android unit tests
         run: ./gradlew testDebugUnitTest --no-daemon
 
       - name: Decode persistent Release Keystore
@@ -52,22 +53,148 @@ jobs:
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: ./gradlew assembleRelease --no-daemon
 
-      - name: Verify APK signature & prepare release asset
+      - name: Verify APK signature & stage artifact
         run: |
           TAG_NAME="${GITHUB_REF_NAME}"
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
             TAG_NAME="${{ github.event.inputs.tag }}"
           fi
-          echo "RELEASE_TAG=${TAG_NAME}" >> "$GITHUB_ENV"
-          APK_SRC="app/build/outputs/apk/release/app-release.apk"
-          APK_OUT="Rayline-${TAG_NAME}.apk"
-          cp "$APK_SRC" "$APK_OUT"
+          mkdir -p release-assets
+          APK_OUT="release-assets/Rayline-${TAG_NAME}.apk"
+          cp "app/build/outputs/apk/release/app-release.apk" "$APK_OUT"
           BUILD_TOOLS=$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)
           "${BUILD_TOOLS}/apksigner" verify --print-certs "$APK_OUT"
 
       - name: Clean temporary keystore
         if: always()
         run: rm -f "${RUNNER_TEMP}/rayline-release.jks"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rayline-android-apk
+          path: release-assets/*.apk
+
+  build-windows:
+    name: Build Windows Desktop (.exe + Portable ZIP)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Set up Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - name: Install desktop frontend dependencies
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Build desktop frontend
+        working-directory: desktop
+        run: npm run build
+
+      - name: Run Rust backend unit tests
+        working-directory: desktop
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Windows NSIS installer & standalone executable
+        working-directory: desktop
+        run: npx tauri build --bundles nsis
+
+      - name: Stage Windows Installer and Portable Edition
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ github.event.inputs.tag }}"
+          }
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+
+          $nsisExe = Get-ChildItem -Path "desktop/src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
+          if (-not $nsisExe) {
+            throw "NSIS installer executable not found!"
+          }
+          Copy-Item $nsisExe.FullName "release-assets/Rayline-${tag}-windows-x64-setup.exe"
+
+          $portableDir = "release-assets/Rayline-${tag}-portable"
+          New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
+          $appExe = Get-ChildItem -Path "desktop/src-tauri/target/release/*.exe" | Where-Object { $_.Name -in @("rayline-desktop.exe", "Rayline.exe") } | Select-Object -First 1
+          if (-not $appExe) {
+            $appExe = Get-ChildItem -Path "desktop/src-tauri/target/release/*.exe" | Select-Object -First 1
+          }
+          if (-not $appExe) {
+            throw "Standalone desktop executable not found!"
+          }
+          Copy-Item $appExe.FullName "$portableDir/Rayline.exe"
+          Set-Content -Path "$portableDir/portable.flag" -Value "portable=true" -Encoding UTF8
+          $readmeLines = @(
+            "折光归序 · Rayline ${tag} Windows 免安装便携版",
+            "================================================",
+            "1. 双击 Rayline.exe 即可直接运行，无需安装。",
+            "2. 本目录含 portable.flag 标记文件，所有分类、固定目录、隐私密码与缩略图缓存",
+            "   将自动保存在同级 rayline-data 文件夹中，可随 U 盘整包拷贝带走。",
+            "3. 依赖 Windows 10/11 系统自带的 Microsoft Edge WebView2 运行时。",
+            "4. 常用精分快捷键：",
+            "   - 数字键 1-9 / 0：一键移至对应分类",
+            "   - 方向键 ←/→：切换上/下一张（开启四向键分类后支持 WASD/方向键四向分类）",
+            "   - 鼠标滚轮 / F：自由缩放，双击还原",
+            "   - B：一键防社死模糊（精分模式按住空格或鼠标临时预览）",
+            "   - M：跨文件夹移动 / 复制",
+            "   - Delete：移入安全回收站",
+            "   - Ctrl + Z：撤销上一批操作",
+            "项目地址：https://github.com/UID000000001/Rayline"
+          )
+          Set-Content -Path "$portableDir/使用说明.txt" -Value ($readmeLines -join "`r`n") -Encoding utf8BOM
+
+          Compress-Archive -Path "$portableDir/*" -DestinationPath "release-assets/Rayline-${tag}-windows-x64-portable.zip" -Force
+          Remove-Item -Recurse -Force $portableDir
+          Get-ChildItem release-assets
+
+      - name: Upload Windows Desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rayline-windows-desktop
+          path: |
+            release-assets/*.exe
+            release-assets/*.zip
+
+  publish-release:
+    name: Publish Unified GitHub Release
+    needs: [build-android, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: rayline-android-apk
+          path: dist-release
+
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: rayline-windows-desktop
+          path: dist-release
+
+      - name: Resolve release tag
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG_NAME="${{ github.event.inputs.tag }}"
+          fi
+          echo "RELEASE_TAG=${TAG_NAME}" >> "$GITHUB_ENV"
+          ls -lh dist-release
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -76,4 +203,4 @@ jobs:
           name: 折光归序 Rayline ${{ env.RELEASE_TAG }}
           generate_release_notes: true
           files: |
-            Rayline-${{ env.RELEASE_TAG }}.apk
+            dist-release/*
