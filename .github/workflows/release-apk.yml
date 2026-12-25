@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v1.4.0)'
+        description: 'Release tag name (e.g. v1.5.0)'
         required: true
-        default: 'v1.4.0'
+        default: 'v1.5.0'
 
 permissions:
   contents: write
@@ -105,6 +105,36 @@ jobs:
         working-directory: desktop
         run: npm run build
 
+      - name: Download and SHA-256 verify built-in ONNX models
+        shell: pwsh
+        run: |
+          $modelsDir = "desktop/src-tauri/resources/models"
+          New-Item -ItemType Directory -Force -Path $modelsDir | Out-Null
+          $models = @(
+            @{
+              Name = "face_detection_yunet_2023mar.onnx"
+              Url  = "https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx"
+              Sha  = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
+            },
+            @{
+              Name = "mobilenetv2-12.onnx"
+              Url  = "https://huggingface.co/onnxmodelzoo/mobilenetv2-12/resolve/main/mobilenetv2-12.onnx"
+              Sha  = "c0c3f76d93fa3fd6580652a45618618a220fced18babf65774ed169de0432ad5"
+            }
+          )
+          foreach ($m in $models) {
+            $dest = Join-Path $modelsDir $m.Name
+            Write-Host "Downloading $($m.Name)..."
+            curl.exe -fL --retry 3 --retry-delay 3 -o $dest $m.Url
+            if ($LASTEXITCODE -ne 0) { throw "Failed to download $($m.Name)" }
+            $actual = (Get-FileHash -Path $dest -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $m.Sha) {
+              throw "SHA-256 mismatch for $($m.Name): expected $($m.Sha), got $actual"
+            }
+            Write-Host "Verified $($m.Name) SHA-256: $actual"
+          }
+          Get-ChildItem $modelsDir
+
       - name: Run Rust backend unit tests
         working-directory: desktop
         run: cargo test --manifest-path src-tauri/Cargo.toml
@@ -129,7 +159,7 @@ jobs:
           Copy-Item $nsisExe.FullName "release-assets/Rayline-${tag}-windows-x64-setup.exe"
 
           $portableDir = "release-assets/Rayline-${tag}-portable"
-          New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
+          New-Item -ItemType Directory -Force -Path "$portableDir/models" | Out-Null
           $appExe = Get-ChildItem -Path "desktop/src-tauri/target/release/*.exe" | Where-Object { $_.Name -in @("rayline-desktop.exe", "Rayline.exe") } | Select-Object -First 1
           if (-not $appExe) {
             $appExe = Get-ChildItem -Path "desktop/src-tauri/target/release/*.exe" | Select-Object -First 1
@@ -138,15 +168,19 @@ jobs:
             throw "Standalone desktop executable not found!"
           }
           Copy-Item $appExe.FullName "$portableDir/Rayline.exe"
+          Copy-Item "desktop/src-tauri/resources/models/*" "$portableDir/models/" -Force
           Set-Content -Path "$portableDir/portable.flag" -Value "portable=true" -Encoding UTF8
           $readmeLines = @(
             "折光归序 · Rayline ${tag} Windows 免安装便携版",
             "================================================",
             "1. 双击 Rayline.exe 即可直接运行，无需安装。",
-            "2. 本目录含 portable.flag 标记文件，所有分类、固定目录、隐私密码与缩略图缓存",
-            "   将自动保存在同级 rayline-data 文件夹中，可随 U 盘整包拷贝带走。",
-            "3. 依赖 Windows 10/11 系统自带的 Microsoft Edge WebView2 运行时。",
-            "4. 常用精分快捷键：",
+            "2. 本目录含 portable.flag 标记文件，所有分类、固定目录、隐私密码、缩略图与 AI 分析缓存、",
+            "   以及可选扩展模型将自动保存在同级 rayline-data 文件夹中，可随 U 盘整包拷贝带走。",
+            "3. models/ 目录已随包内置纯离线 ONNX 模型（YuNet 人脸检测 + MobileNetV2 图像标签），",
+            "   零外部 DLL 依赖；并同时保留毫秒级「离线视觉特征分析」及 Windows 10/11 原生 OCR，",
+            "   支持在「AI 与视觉引擎」中一键下载扩展模型或连接本机 Ollama / LM Studio 视觉大模型。",
+            "4. 依赖 Windows 10/11 系统自带的 Microsoft Edge WebView2 运行时。",
+            "5. 常用精分快捷键：",
             "   - 数字键 1-9 / 0：一键移至对应分类",
             "   - 方向键 ←/→：切换上/下一张（开启四向键分类后支持 WASD/方向键四向分类）",
             "   - 鼠标滚轮 / F：自由缩放，双击还原",

@@ -2,11 +2,13 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   Check,
   CheckSquare,
+  Cpu,
   Eye,
   EyeOff,
   Film,
   FolderInput,
   FolderOpen,
+  FolderPlus,
   History,
   Home,
   Info,
@@ -31,14 +33,17 @@ import {
   pickFolderDialog,
 } from "./api";
 import {
+  BatchImportFoldersModal,
   CategoryEditorModal,
   CrossFolderModal,
   LegalConsentModal,
   PinLockOverlay,
+  RebindMigrationModal,
 } from "./components/Modals";
 import { RaylineLogo } from "./components/RaylineLogo";
 import {
   AboutView,
+  AiEngineView,
   AppearanceView,
   CategoriesView,
   HistoryView,
@@ -53,13 +58,18 @@ import {
   filterAndSortItems,
   formatBytes,
   formatDuration,
+  normalizePathClient,
+  type AiFeatureFilter,
+  type AiModelInfo,
   type AppBootstrap,
+  type CategoryFolderStatus,
   type CategoryTarget,
   type ConflictPolicy,
+  type DiscoveredFolder,
   type FilterState,
   type MediaItem,
   type OperationRecord,
-  type PublicSettings,
+  type SettingsPatch,
   type SmartBucket,
   type TrashEntry,
   type UpdateCheckResult,
@@ -69,6 +79,7 @@ type ActiveTab =
   | "HOME"
   | "WORKSPACE"
   | "CATEGORIES"
+  | "AI"
   | "TRASH"
   | "HISTORY"
   | "APPEARANCE"
@@ -86,6 +97,7 @@ export const App: React.FC = () => {
   const [items, setItems] = useState<MediaItem[]>([]);
   const [scanning, setScanning] = useState(false);
   const [analyzingVisual, setAnalyzingVisual] = useState(false);
+  const [analyzingAi, setAnalyzingAi] = useState(false);
   const [filter, setFilter] = useState<FilterState>(DEFAULT_FILTER);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
   const [lastClickedIdx, setLastClickedIdx] = useState<number | null>(null);
@@ -98,8 +110,20 @@ export const App: React.FC = () => {
     open: false,
     cat: null,
   });
+  const [batchImportModal, setBatchImportModal] = useState<{
+    title: string;
+    subtitle: string;
+    candidates: DiscoveredFolder[];
+  } | null>(null);
+  const [rebindModal, setRebindModal] = useState<{
+    cat: CategoryTarget;
+    newPath: string;
+    fileCount: number;
+  } | null>(null);
 
   // Secondary view states
+  const [categoryStatuses, setCategoryStatuses] = useState<Record<string, CategoryFolderStatus>>({});
+  const [aiModels, setAiModels] = useState<AiModelInfo[]>([]);
   const [trashEntries, setTrashEntries] = useState<TrashEntry[]>([]);
   const [historyRecords, setHistoryRecords] = useState<OperationRecord[]>([]);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -121,16 +145,36 @@ export const App: React.FC = () => {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  const refreshCategoryStatuses = async () => {
+    try {
+      setCategoryStatuses(await api.inspectCategoryStatuses());
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  const refreshAiData = async () => {
+    try {
+      const [status, models] = await Promise.all([api.getAiStatus(), api.listAiModels()]);
+      setAiModels(models);
+      setBoot((prev) => (prev ? { ...prev, aiStatus: status } : prev));
+    } catch {
+      // Non-fatal
+    }
+  };
+
   const reloadBootstrap = async (initial = false) => {
     const data = await api.bootstrap();
     setBoot(data);
     if (initial && data.settings.hasPin && data.settings.appLockOnLaunch) {
       setLocked(true);
     }
+    void refreshCategoryStatuses();
   };
 
   useEffect(() => {
     void reloadBootstrap(true);
+    void refreshAiData();
   }, []);
 
   // Apply dynamic theme CSS variables (Dark / Light / System / Auto-BG + Monet Accent)
@@ -170,9 +214,14 @@ export const App: React.FC = () => {
   // Global desktop shortcuts when in Workspace Grid (Boss Key B, Ctrl+A Select/Deselect, Ctrl+Z Undo)
   const filteredItems = useMemo(() => filterAndSortItems(items, filter), [items, filter]);
 
+  const boundCategoryPaths = useMemo(
+    () => new Set((boot?.categories ?? []).map((c) => normalizePathClient(c.targetPath))),
+    [boot?.categories]
+  );
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (triageIndex !== null || locked || crossFolderPaths || editingCategory.open) return;
+      if (triageIndex !== null || locked || crossFolderPaths || editingCategory.open || batchImportModal || rebindModal) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 
       if (e.key.toLowerCase() === "b" && !e.ctrlKey && !e.metaKey && settings) {
@@ -191,7 +240,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [triageIndex, locked, crossFolderPaths, editingCategory.open, settings, activeTab, filteredItems, selectedPaths, lastBatchId]);
+  }, [triageIndex, locked, crossFolderPaths, editingCategory.open, batchImportModal, rebindModal, settings, activeTab, filteredItems, selectedPaths, lastBatchId]);
 
   const openFolder = async (folderPath: string, sub = includeSubfolders) => {
     setCurrentFolder(folderPath);
@@ -220,7 +269,7 @@ export const App: React.FC = () => {
     await openFolder(picked, includeSubfolders);
   };
 
-  const handleUpdateSettings = async (patch: Partial<PublicSettings>) => {
+  const handleUpdateSettings = async (patch: SettingsPatch) => {
     const updated = await api.updateSettings(patch);
     setBoot((prev) => (prev ? { ...prev, settings: updated } : prev));
   };
@@ -228,7 +277,7 @@ export const App: React.FC = () => {
   const handleVisualAnalyze = async () => {
     const targets = filteredItems.filter((i) => i.mediaType !== "VIDEO" && !i.visual.analyzed).map((i) => i.path);
     if (targets.length === 0) {
-      showToast("当前列表图片均已完成本地视觉分析");
+      showToast("当前列表图片均已完成离线视觉特征分析");
       return;
     }
     setAnalyzingVisual(true);
@@ -242,10 +291,127 @@ export const App: React.FC = () => {
           return { ...item, visual: hit[0], bucket: hit[1] };
         })
       );
-      showToast(`本地离线视觉分析完成：更新 ${count} 张图片特征与智能分桶`);
+      showToast(`离线视觉特征分析完成：更新 ${count} 张图片特征与智能分桶`);
+    } catch (err) {
+      showToast(`视觉分析失败：${String(err)}`);
     } finally {
       setAnalyzingVisual(false);
     }
+  };
+
+  const handleAiAnalyze = async () => {
+    const targets = filteredItems.filter((i) => i.mediaType !== "VIDEO" && !i.visual.aiAnalyzed).map((i) => i.path);
+    if (targets.length === 0) {
+      showToast("当前列表图片均已完成本地 AI 模型识别");
+      return;
+    }
+    setAnalyzingAi(true);
+    try {
+      const useVlm = Boolean(settings?.vlmEnabled);
+      const batchSize = useVlm ? 40 : 120;
+      const map = await api.analyzeAiBatch(targets.slice(0, batchSize), useVlm);
+      const entries = Object.values(map);
+      const enginesSet = new Set<string>();
+      for (const [sig] of entries) {
+        for (const e of sig.enginesUsed ?? []) enginesSet.add(e);
+      }
+      setItems((prev) =>
+        prev.map((item) => {
+          const hit = map[item.path];
+          if (!hit) return item;
+          return { ...item, visual: hit[0], bucket: hit[1] };
+        })
+      );
+      const engStr = enginesSet.size > 0 ? `（${Array.from(enginesSet).join(" + ")}）` : "";
+      showToast(`本地 AI 识别完成：更新 ${entries.length} 张图片${engStr}`);
+    } catch (err) {
+      showToast(`本地 AI 识别失败：${String(err)}`);
+    } finally {
+      setAnalyzingAi(false);
+    }
+  };
+
+  const handlePromoteFolder = async (folderPath: string) => {
+    try {
+      const [, msg] = await api.promoteFolderToCategory(folderPath);
+      await reloadBootstrap(false);
+      showToast(msg);
+    } catch (err) {
+      showToast(`设为分类目标失败：${String(err)}`);
+    }
+  };
+
+  const handleQuickRebind = async (cat: CategoryTarget) => {
+    const picked = await pickFolderDialog(`为分类「${cat.name}」选择已有目标文件夹`);
+    if (!picked) return;
+    if (normalizePathClient(picked) === normalizePathClient(cat.targetPath)) {
+      showToast("所选目录与当前目录相同");
+      return;
+    }
+    const oldCount = await api.countFolderMedia(cat.targetPath);
+    if (oldCount > 0) {
+      setRebindModal({ cat, newPath: picked, fileCount: oldCount });
+    } else {
+      const [, msg] = await api.rebindCategoryFolder(cat.id, picked, false);
+      await reloadBootstrap(false);
+      showToast(msg);
+    }
+  };
+
+  const handleDiscoverExistingFolders = async () => {
+    try {
+      const found = await api.discoverExistingMediaFolders();
+      if (found.length === 0) {
+        showToast("未在常见目录发现包含媒体的已有文件夹，可直接使用「批量导入子目录」");
+        return;
+      }
+      setBatchImportModal({
+        title: "导入电脑上已有的媒体文件夹",
+        subtitle: `已自动发现 ${found.length} 个包含图片或视频的文件夹，勾选即可一键设为分类目标并自动分配快捷键`,
+        candidates: found,
+      });
+    } catch (err) {
+      showToast(`扫描已有目录失败：${String(err)}`);
+    }
+  };
+
+  const handleImportSubfolders = async () => {
+    const parent = await pickFolderDialog("选择存放多个已分类子文件夹的总目录");
+    if (!parent) return;
+    try {
+      const children = await api.listChildSubfolders(parent);
+      if (children.length === 0) {
+        showToast("该目录下没有子文件夹");
+        return;
+      }
+      setBatchImportModal({
+        title: `批量导入子目录（${parent.split(/[\\/]/).pop() || parent}）`,
+        subtitle: `发现 ${children.length} 个一级子文件夹，勾选要设为分类目标的文件夹`,
+        candidates: children,
+      });
+    } catch (err) {
+      showToast(`读取子目录失败：${String(err)}`);
+    }
+  };
+
+  const handleCleanEmptyDefaults = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    const [, msg] = await api.cleanEmptyDefaultCategories(ids);
+    await reloadBootstrap(false);
+    showToast(msg);
+  };
+
+  const handlePickDefaultRoot = async () => {
+    const picked = await pickFolderDialog("选择新建分类的默认总目录");
+    if (!picked) return;
+    await handleUpdateSettings({ defaultCategoryRoot: picked });
+    showToast(`已更新新建分类默认总目录为：${picked}`);
+  };
+
+  const handleResetDefaultRoot = async () => {
+    await handleUpdateSettings({ defaultCategoryRoot: "" });
+    await reloadBootstrap(false);
+    showToast("已恢复系统默认分类总目录");
   };
 
   const removePathsFromWorkspace = (moved: string[]) => {
@@ -443,11 +609,27 @@ export const App: React.FC = () => {
             <div className="sidebar-label"><span>管理与保护</span></div>
             <button
               className={`nav-item ${activeTab === "CATEGORIES" ? "active" : ""}`}
-              onClick={() => setActiveTab("CATEGORIES")}
+              onClick={() => {
+                setActiveTab("CATEGORIES");
+                void refreshCategoryStatuses();
+              }}
             >
               <FolderInput size={16} />
               <span className="nav-text">分类目标与快捷键</span>
               <span className="nav-badge">{boot.categories.length}</span>
+            </button>
+            <button
+              className={`nav-item ${activeTab === "AI" ? "active" : ""}`}
+              onClick={() => {
+                setActiveTab("AI");
+                void refreshAiData();
+              }}
+            >
+              <Cpu size={16} />
+              <span className="nav-text">AI 与视觉引擎</span>
+              <span className="nav-badge">
+                {settings.vlmEnabled ? "VLM" : boot.aiStatus.builtinFaceReady || boot.aiStatus.builtinClassifierReady ? "ONNX" : "视觉"}
+              </span>
             </button>
             <button
               className={`nav-item ${activeTab === "TRASH" ? "active" : ""}`}
@@ -533,7 +715,8 @@ export const App: React.FC = () => {
               ) : (
                 <div className="folder-heading">
                   {activeTab === "HOME" && "折光归序 · Rayline 桌面整理台"}
-                  {activeTab === "CATEGORIES" && "分类目标与快捷键配置"}
+                  {activeTab === "CATEGORIES" && "分类目标、已有目录绑定与快捷键"}
+                  {activeTab === "AI" && "本地 AI 模型与视觉特征引擎"}
                   {activeTab === "TRASH" && "安全待删除回收站"}
                   {activeTab === "HISTORY" && "操作历史与整批撤销"}
                   {activeTab === "APPEARANCE" && "外观、深浅模式与自定义背景取色"}
@@ -566,12 +749,35 @@ export const App: React.FC = () => {
                   {isCurrentPinned ? "取消固定" : "固定目录"}
                 </button>
                 <button
-                  className="btn"
-                  disabled={analyzingVisual || items.length === 0}
-                  onClick={() => void handleVisualAnalyze()}
-                  title="离线分析图片色彩/边缘特征，辅助识别二次元插画与聊天截图"
+                  className={`btn ${boundCategoryPaths.has(normalizePathClient(currentFolder)) ? "btn-active" : ""}`}
+                  onClick={() => {
+                    if (boundCategoryPaths.has(normalizePathClient(currentFolder))) {
+                      setActiveTab("CATEGORIES");
+                      void refreshCategoryStatuses();
+                    } else {
+                      void handlePromoteFolder(currentFolder);
+                    }
+                  }}
+                  title="把当前打开的文件夹直接设为分类目标，之后其他目录的文件可一键归类到这里"
                 >
-                  <Sparkles size={14} /> {analyzingVisual ? "分析中…" : "离线视觉分析"}
+                  <FolderPlus size={14} />
+                  {boundCategoryPaths.has(normalizePathClient(currentFolder)) ? "已是分类目标" : "设为分类目标"}
+                </button>
+                <button
+                  className="btn"
+                  disabled={analyzingVisual || analyzingAi || items.length === 0}
+                  onClick={() => void handleVisualAnalyze()}
+                  title="零模型毫秒级像素特征分析（色彩饱和度、边缘纹理、文字行与肤色），保留原有离线能力"
+                >
+                  <Sparkles size={14} /> {analyzingVisual ? "视觉分析中…" : "离线视觉分析"}
+                </button>
+                <button
+                  className="btn"
+                  disabled={analyzingAi || analyzingVisual || items.length === 0}
+                  onClick={() => void handleAiAnalyze()}
+                  title="运行本地 AI 模型（YuNet 人脸 + MobileNetV2 + Windows OCR + 可选扩展模型/本机大模型），结果自动融合视觉特征"
+                >
+                  <Cpu size={14} /> {analyzingAi ? "AI 识别中…" : "本地 AI 识别"}
                 </button>
                 <button
                   className={`btn ${allFilteredSelected ? "btn-active" : ""}`}
@@ -634,7 +840,7 @@ export const App: React.FC = () => {
                     className="input"
                     value={filter.searchQuery}
                     onChange={(e) => setFilter((f) => ({ ...f, searchQuery: e.target.value }))}
-                    placeholder="搜索文件名/相机/特征（支持 pixiv|twitter 或 /正则/）"
+                    placeholder="搜索文件名/相机/OCR/AI标签（支持 pixiv|twitter 或 /正则/）"
                   />
                 </div>
                 <select
@@ -667,6 +873,21 @@ export const App: React.FC = () => {
                   <option value="MEDIUM">1–15 分钟</option>
                   <option value="ANIME_EP">15–40 分钟番剧档</option>
                   <option value="LONG">&gt; 40 分钟长片</option>
+                </select>
+                <select
+                  className="select"
+                  value={filter.aiFilter}
+                  onChange={(e) => setFilter((f) => ({ ...f, aiFilter: e.target.value as AiFeatureFilter }))}
+                >
+                  <option value="ALL">AI / 视觉特征</option>
+                  <option value="HAS_FACE">含人脸 (YuNet)</option>
+                  <option value="HEAVY_TEXT">含多文字 / 截图 OCR</option>
+                  <option value="ANIME_STYLE">二次元 / 插画画风</option>
+                  <option value="SCENERY">风景 / 壁纸感</option>
+                  <option value="SENSITIVE_HINT">疑似敏感提示</option>
+                  <option value="VISUAL_ANIME">视觉特征·高二次元分</option>
+                  <option value="VISUAL_SCREENSHOT">视觉特征·高截图分</option>
+                  <option value="ANALYZED_ONLY">仅已分析图片</option>
                 </select>
                 <select
                   className="select"
@@ -711,10 +932,10 @@ export const App: React.FC = () => {
                       混乱入光，井然归序
                     </h1>
                     <div style={{ color: "var(--text-muted)", fontSize: 13.5, maxWidth: 640 }}>
-                      选择一个混杂着照片、壁纸、截图、表情包、二次元插画、短视频与番剧的本地文件夹，智能预筛 9 大类别，配合数字键 / 方向键全屏极速分拣或任意跨目录转移。
+                      选择一个混杂着照片、壁纸、截图、表情包、二次元插画、短视频与番剧的本地文件夹，智能预筛 9 大类别，结合像素视觉特征与纯本地 ONNX / Windows OCR / 可选大模型辅助极速分拣；电脑上原本已有的文件夹也可一键设为分类目标。
                     </div>
                   </div>
-                  <div style={{ display: "flex", gap: 10, flexShrink: 0 }}>
+                  <div style={{ display: "flex", gap: 10, flexShrink: 0, flexWrap: "wrap" }}>
                     <button className="btn btn-primary" style={{ height: 40, padding: "0 18px" }} onClick={() => void browseAndOpenFolder(false)}>
                       <FolderOpen size={16} /> 浏览并整理文件夹
                     </button>
@@ -730,28 +951,49 @@ export const App: React.FC = () => {
                       <span>已固定目录（常驻主页）</span>
                     </div>
                     <div className="folder-grid">
-                      {boot.pinnedFolders.map((pf) => (
-                        <div key={pf.path} className="folder-tile" onClick={() => void openFolder(pf.path, pf.includeSubfolders)}>
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                            <span style={{ fontWeight: 700, fontSize: 14 }}>{pf.displayName}</span>
-                            <button
-                              className="btn btn-icon"
-                              style={{ width: 26, height: 26 }}
-                              onClick={async (e) => {
-                                e.stopPropagation();
-                                await api.unpinFolder(pf.path);
-                                await reloadBootstrap(false);
-                              }}
-                              title="取消固定"
-                            >
-                              <PinOff size={13} />
-                            </button>
+                      {boot.pinnedFolders.map((pf) => {
+                        const isBound = boundCategoryPaths.has(normalizePathClient(pf.path));
+                        return (
+                          <div key={pf.path} className="folder-tile" onClick={() => void openFolder(pf.path, pf.includeSubfolders)}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                              <span style={{ fontWeight: 700, fontSize: 14, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{pf.displayName}</span>
+                              <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
+                                <button
+                                  className={`btn ${isBound ? "btn-active" : ""}`}
+                                  style={{ height: 24, padding: "0 7px", fontSize: 11 }}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (isBound) {
+                                      setActiveTab("CATEGORIES");
+                                      void refreshCategoryStatuses();
+                                    } else {
+                                      void handlePromoteFolder(pf.path);
+                                    }
+                                  }}
+                                  title="将此已有目录一键设为分类目标"
+                                >
+                                  <FolderPlus size={12} /> {isBound ? "已是目标" : "设为目标"}
+                                </button>
+                                <button
+                                  className="btn btn-icon"
+                                  style={{ width: 24, height: 24 }}
+                                  onClick={async (e) => {
+                                    e.stopPropagation();
+                                    await api.unpinFolder(pf.path);
+                                    await reloadBootstrap(false);
+                                  }}
+                                  title="取消固定"
+                                >
+                                  <PinOff size={12} />
+                                </button>
+                              </div>
+                            </div>
+                            <div style={{ fontSize: 11.5, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {pf.path}
+                            </div>
                           </div>
-                          <div style={{ fontSize: 11.5, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                            {pf.path}
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -760,17 +1002,38 @@ export const App: React.FC = () => {
                   <div className="card-panel">
                     <div className="card-panel-title"><span>最近整理目录</span></div>
                     <div className="folder-grid">
-                      {boot.recentFolders.slice(0, 6).map((rf) => (
-                        <div key={rf.path} className="folder-tile" onClick={() => void openFolder(rf.path, false)}>
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                            <span style={{ fontWeight: 700 }}>{rf.displayName}</span>
-                            <span className="nav-badge">{rf.itemCount} 项</span>
+                      {boot.recentFolders.slice(0, 6).map((rf) => {
+                        const isBound = boundCategoryPaths.has(normalizePathClient(rf.path));
+                        return (
+                          <div key={rf.path} className="folder-tile" onClick={() => void openFolder(rf.path, false)}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                              <span style={{ fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{rf.displayName}</span>
+                              <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                                <span className="nav-badge">{rf.itemCount} 项</span>
+                                <button
+                                  className={`btn ${isBound ? "btn-active" : ""}`}
+                                  style={{ height: 24, padding: "0 7px", fontSize: 11 }}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (isBound) {
+                                      setActiveTab("CATEGORIES");
+                                      void refreshCategoryStatuses();
+                                    } else {
+                                      void handlePromoteFolder(rf.path);
+                                    }
+                                  }}
+                                  title="将此已有目录一键设为分类目标"
+                                >
+                                  <FolderPlus size={12} /> {isBound ? "已是目标" : "设为目标"}
+                                </button>
+                              </div>
+                            </div>
+                            <div style={{ fontSize: 11.5, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {rf.path}
+                            </div>
                           </div>
-                          <div style={{ fontSize: 11.5, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                            {rf.path}
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -778,17 +1041,38 @@ export const App: React.FC = () => {
                 <div className="card-panel">
                   <div className="card-panel-title"><span>系统常见媒体目录</span></div>
                   <div className="folder-grid">
-                    {boot.systemFolders.map((sf) => (
-                      <div key={sf.path} className="folder-tile" onClick={() => void openFolder(sf.path, false)}>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                          <span style={{ fontWeight: 700 }}>{sf.displayName}</span>
-                          <span className="nav-badge">{sf.mediaCount} 项</span>
+                    {boot.systemFolders.map((sf) => {
+                      const isBound = boundCategoryPaths.has(normalizePathClient(sf.path));
+                      return (
+                        <div key={sf.path} className="folder-tile" onClick={() => void openFolder(sf.path, false)}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                            <span style={{ fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{sf.displayName}</span>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                              <span className="nav-badge">{sf.mediaCount} 项</span>
+                              <button
+                                className={`btn ${isBound ? "btn-active" : ""}`}
+                                style={{ height: 24, padding: "0 7px", fontSize: 11 }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (isBound) {
+                                    setActiveTab("CATEGORIES");
+                                    void refreshCategoryStatuses();
+                                  } else {
+                                    void handlePromoteFolder(sf.path);
+                                  }
+                                }}
+                                title="将此已有目录一键设为分类目标"
+                              >
+                                <FolderPlus size={12} /> {isBound ? "已是目标" : "设为目标"}
+                              </button>
+                            </div>
+                          </div>
+                          <div style={{ fontSize: 11.5, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {sf.path}
+                          </div>
                         </div>
-                        <div style={{ fontSize: 11.5, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          {sf.path}
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -871,11 +1155,24 @@ export const App: React.FC = () => {
                             </div>
 
                             <div className="thumb-overlay-bottom">
-                              {item.visual.tags.length > 0 && (
+                              {item.visual.hasSensitiveHint && (
+                                <span className="video-badge" style={{ background: "rgba(244,63,94,0.88)" }}>
+                                  敏感提示
+                                </span>
+                              )}
+                              {item.visual.vlmSuggestedCategory ? (
+                                <span className="video-badge" style={{ background: "rgba(139,92,246,0.88)" }}>
+                                  AI→{item.visual.vlmSuggestedCategory}
+                                </span>
+                              ) : item.visual.faceCount && item.visual.faceCount > 0 ? (
+                                <span className="video-badge" style={{ background: "rgba(16,185,129,0.88)" }}>
+                                  人脸×{item.visual.faceCount}
+                                </span>
+                              ) : item.visual.tags.length > 0 ? (
                                 <span className="video-badge" style={{ background: "rgba(14,165,233,0.85)" }}>
                                   ✦ {item.visual.tags[0]}
                                 </span>
-                              )}
+                              ) : null}
                               {item.mediaType === "VIDEO" && item.durationMs > 0 && (
                                 <span className="video-badge">{formatDuration(item.durationMs)}</span>
                               )}
@@ -900,15 +1197,37 @@ export const App: React.FC = () => {
             {activeTab === "CATEGORIES" && (
               <CategoriesView
                 categories={boot.categories}
+                statuses={categoryStatuses}
+                defaultCategoryRoot={settings.defaultCategoryRoot}
+                hasCustomDefaultRoot={settings.hasCustomDefaultRoot}
                 disguisePrivateNames={settings.disguisePrivateNames}
                 onAdd={() => setEditingCategory({ open: true, cat: null })}
                 onEdit={(cat) => setEditingCategory({ open: true, cat })}
+                onQuickRebind={(cat) => void handleQuickRebind(cat)}
                 onDelete={async (id) => {
                   await api.deleteCategory(id);
                   await reloadBootstrap(false);
                   showToast("已删除分类目标");
                 }}
                 onReveal={(path) => void api.revealFile(path)}
+                onDiscoverFolders={() => void handleDiscoverExistingFolders()}
+                onImportSubfolders={() => void handleImportSubfolders()}
+                onCleanEmptyDefaults={(ids) => void handleCleanEmptyDefaults(ids)}
+                onPickDefaultRoot={() => void handlePickDefaultRoot()}
+                onResetDefaultRoot={() => void handleResetDefaultRoot()}
+                onRefreshStatuses={() => void refreshCategoryStatuses()}
+              />
+            )}
+
+            {activeTab === "AI" && (
+              <AiEngineView
+                settings={settings}
+                aiStatus={boot.aiStatus}
+                models={aiModels}
+                onUpdateSettings={handleUpdateSettings}
+                onRefreshAi={refreshAiData}
+                onRevealModelsDir={() => void api.revealFile(boot.aiStatus.modelsDir)}
+                onShowToast={(msg) => showToast(msg)}
               />
             )}
 
@@ -1078,13 +1397,55 @@ export const App: React.FC = () => {
       {editingCategory.open && (
         <CategoryEditorModal
           initial={editingCategory.cat}
+          defaultCategoryRoot={settings.defaultCategoryRoot}
           onSave={async (cat) => {
             await api.saveCategory(cat);
             setEditingCategory({ open: false, cat: null });
             await reloadBootstrap(false);
             showToast(`已保存分类「${cat.name}」`);
           }}
+          onRebindWithMigration={async (catWithOldPath, newPath, migrate) => {
+            await api.saveCategory(catWithOldPath);
+            const [, msg, batchId] = await api.rebindCategoryFolder(catWithOldPath.id, newPath, migrate);
+            setEditingCategory({ open: false, cat: null });
+            await reloadBootstrap(false);
+            showToast(msg, batchId ?? undefined);
+          }}
           onClose={() => setEditingCategory({ open: false, cat: null })}
+        />
+      )}
+
+      {/* Batch Import Existing Folders Modal */}
+      {batchImportModal && (
+        <BatchImportFoldersModal
+          title={batchImportModal.title}
+          subtitle={batchImportModal.subtitle}
+          candidates={batchImportModal.candidates}
+          boundPaths={boundCategoryPaths}
+          onImport={async (paths) => {
+            const [, msg] = await api.importFoldersAsCategories(paths);
+            await reloadBootstrap(false);
+            showToast(msg);
+          }}
+          onClose={() => setBatchImportModal(null)}
+        />
+      )}
+
+      {/* Quick Rebind Migration Prompt Modal */}
+      {rebindModal && (
+        <RebindMigrationModal
+          categoryName={rebindModal.cat.name}
+          oldPath={rebindModal.cat.targetPath}
+          newPath={rebindModal.newPath}
+          fileCount={rebindModal.fileCount}
+          onDecide={async (migrate) => {
+            const target = rebindModal;
+            setRebindModal(null);
+            const [, msg, batchId] = await api.rebindCategoryFolder(target.cat.id, target.newPath, migrate);
+            await reloadBootstrap(false);
+            showToast(msg, batchId ?? undefined);
+          }}
+          onClose={() => setRebindModal(null)}
         />
       )}
 

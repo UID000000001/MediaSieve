@@ -365,6 +365,100 @@ export const TriageView: React.FC<TriageViewProps> = ({
         </div>
       </div>
 
+      {/* Optional Fused Visual & Local AI Readout Strip */}
+      {(current.visual.analyzed || current.visual.aiAnalyzed) && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            flexWrap: "wrap",
+            padding: "6px 16px",
+            background: "rgba(15, 23, 42, 0.78)",
+            borderBottom: "1px solid rgba(148,163,184,0.16)",
+            fontSize: 12,
+          }}
+        >
+          {current.visual.vlmSuggestedCategory && (() => {
+            const matchedCat = categories.find(
+              (c) =>
+                c.name === current.visual.vlmSuggestedCategory ||
+                c.disguisedName === current.visual.vlmSuggestedCategory
+            );
+            return matchedCat ? (
+              <button
+                className="btn btn-primary"
+                style={{ height: 24, padding: "0 10px", fontSize: 11.5 }}
+                onClick={() => void onCategorize(current.path, matchedCat.id)}
+                title="一键按 AI 建议归入该分类"
+              >
+                ✦ AI 建议：{displayName(matchedCat)}（点击归类）
+              </button>
+            ) : (
+              <span
+                style={{
+                  padding: "2px 9px",
+                  borderRadius: 999,
+                  background: "rgba(139,92,246,0.24)",
+                  border: "1px solid rgba(139,92,246,0.5)",
+                  color: "#ddd6fe",
+                  fontWeight: 600,
+                }}
+              >
+                ✦ AI 建议：{current.visual.vlmSuggestedCategory}
+              </span>
+            );
+          })()}
+
+          {Boolean(current.visual.faceCount && current.visual.faceCount > 0) && (
+            <span style={{ padding: "2px 8px", borderRadius: 999, background: "rgba(16,185,129,0.22)", color: "#6ee7b7", fontWeight: 600 }}>
+              人脸 ×{current.visual.faceCount}
+            </span>
+          )}
+
+          {Boolean(current.visual.ocrCharCount && current.visual.ocrCharCount > 0) && (
+            <span
+              style={{ padding: "2px 8px", borderRadius: 999, background: "rgba(59,130,246,0.22)", color: "#93c5fd", fontWeight: 600 }}
+              title={current.visual.ocrSnippet || undefined}
+            >
+              OCR {current.visual.ocrCharCount} 字
+            </span>
+          )}
+
+          {current.visual.hasSensitiveHint && (
+            <span style={{ padding: "2px 8px", borderRadius: 999, background: "rgba(244,63,94,0.24)", color: "#fda4af", fontWeight: 700 }}>
+              疑似敏感提示
+            </span>
+          )}
+
+          {current.visual.tags.slice(0, 4).map((tag) => (
+            <span
+              key={tag}
+              style={{
+                padding: "2px 8px",
+                borderRadius: 999,
+                background: "rgba(255,255,255,0.08)",
+                color: "#cbd5e1",
+              }}
+            >
+              {tag}
+            </span>
+          ))}
+
+          {current.visual.vlmSummary && (
+            <span style={{ color: "#94a3b8", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 320 }}>
+              摘要：{current.visual.vlmSummary}
+            </span>
+          )}
+
+          {current.visual.enginesUsed && current.visual.enginesUsed.length > 0 && (
+            <span style={{ marginLeft: "auto", color: "#64748b", fontSize: 11 }}>
+              引擎：{current.visual.enginesUsed.join(" + ")}
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Main Viewer Stage */}
       <div
         className="triage-stage"

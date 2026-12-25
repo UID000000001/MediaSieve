@@ -286,6 +286,14 @@ private fun MediaSieveRoot(
     val isCurrentFolderPinned = remember(uiState.currentFolderPath, pinnedFolders) {
         uiState.currentFolderPath != null && pinnedFolders.any { it.path == uiState.currentFolderPath }
     }
+    val isCurrentFolderCategory = remember(uiState.currentFolderPath, categories) {
+        val current = uiState.currentFolderPath ?: return@remember false
+        val norm = com.mediasieve.app.data.storage.CategoryFolderHelper.normalizePath(current)
+        categories.any { com.mediasieve.app.data.storage.CategoryFolderHelper.normalizePath(it.targetPath) == norm }
+    }
+    val effectiveDefaultCategoryRoot = remember(settings.defaultCategoryRootPath) {
+        viewModel.effectiveDefaultCategoryRoot()
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -325,6 +333,7 @@ private fun MediaSieveRoot(
                         },
                         onPinFolder = { path, recursive -> viewModel.pinFolder(path, recursive) },
                         onUnpinFolder = viewModel::unpinFolder,
+                        onAddFolderAsCategory = { path -> viewModel.promoteFolderToCategory(path) },
                         onNavigateCategories = { navController.navigate(Routes.CATEGORIES) },
                         onNavigateTrash = { navController.navigate(Routes.TRASH) },
                         onNavigateHistory = { navController.navigate(Routes.HISTORY) },
@@ -345,13 +354,20 @@ private fun MediaSieveRoot(
                         pinnedFolders = pinnedFolders,
                         recentFolders = recentFolders,
                         isCurrentFolderPinned = isCurrentFolderPinned,
+                        isCurrentFolderCategory = isCurrentFolderCategory,
                         isCopyMode = settings.copyInsteadOfMove,
                         disguisePrivateNames = settings.disguisePrivateNames,
                         storageRootPath = viewModel.storageRootPath(),
+                        defaultCategoryRootPath = effectiveDefaultCategoryRoot,
                         onBack = { navController.popBackStack() },
                         onTogglePinCurrentFolder = {
                             uiState.currentFolderPath?.let { path ->
                                 viewModel.togglePinFolder(path, uiState.includeSubfolders)
+                            }
+                        },
+                        onPromoteCurrentFolderAsCategory = {
+                            uiState.currentFolderPath?.let { path ->
+                                viewModel.promoteFolderToCategory(path)
                             }
                         },
                         onOpenTriage = { startPath ->
@@ -372,6 +388,7 @@ private fun MediaSieveRoot(
                         onClassifySelected = viewModel::classifySelectedItems,
                         onTransferSelectedToFolder = viewModel::transferSelectedToFolder,
                         onTrashSelected = viewModel::trashSelectedItems,
+                        onStartVisualScan = { viewModel.startVisualScan(onlyFiltered = false) },
                         onStartAiScan = { viewModel.startAiScan(onlyFiltered = false) },
                         onStopAiScan = viewModel::stopAiScan,
                         onToggleDiscreetMode = viewModel::toggleDiscreetMode,
@@ -419,8 +436,14 @@ private fun MediaSieveRoot(
                         discreetMode = uiState.discreetMode,
                         disguisePrivateNames = settings.disguisePrivateNames,
                         storageRootPath = viewModel.storageRootPath(),
+                        defaultCategoryRootPath = effectiveDefaultCategoryRoot,
+                        hasCustomDefaultRoot = settings.defaultCategoryRootPath.isNotBlank(),
                         onBack = { navController.popBackStack() },
                         onSaveCategory = viewModel::saveCategory,
+                        onRebindCategoryFolder = viewModel::rebindCategoryFolder,
+                        onImportExistingFolders = viewModel::importExistingFoldersAsCategories,
+                        onRemoveUnusedEmptyDefaults = viewModel::removeUnusedEmptyDefaultCategories,
+                        onSetDefaultCategoryRoot = viewModel::setDefaultCategoryRootPath,
                         onDeleteCategory = viewModel::deleteCategory,
                         onToggleNoMedia = viewModel::toggleCategoryNoMedia,
                         onMoveOrder = viewModel::moveCategoryOrder,
@@ -430,6 +453,9 @@ private fun MediaSieveRoot(
                                 navController.navigate(Routes.ORGANIZER)
                             }
                         },
+                        onDiscoverExistingMediaFolders = viewModel::discoverExistingMediaFolders,
+                        onInspectStatuses = viewModel::inspectCategoryFolderStatuses,
+                        onCountDirectMedia = viewModel::countDirectMediaInPath,
                         onListChildren = viewModel::listDirectoryChildren,
                         onCreateSubfolder = viewModel::createSubfolder
                     )

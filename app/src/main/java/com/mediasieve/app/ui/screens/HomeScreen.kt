@@ -105,6 +105,7 @@ fun HomeScreen(
     onOpenFolder: (String, Boolean) -> Unit,
     onPinFolder: (String, Boolean) -> Unit,
     onUnpinFolder: (String) -> Unit,
+    onAddFolderAsCategory: (String) -> Unit,
     onNavigateCategories: () -> Unit,
     onNavigateTrash: () -> Unit,
     onNavigateHistory: () -> Unit,
@@ -123,6 +124,9 @@ fun HomeScreen(
     var showAllRecent by remember { mutableStateOf(false) }
 
     val pinnedPaths = remember(pinnedFolders) { pinnedFolders.map { it.path }.toSet() }
+    val categoryPaths = remember(categories) {
+        categories.map { com.mediasieve.app.data.storage.CategoryFolderHelper.normalizePath(it.targetPath) }.toSet()
+    }
 
     if (showFolderPicker) {
         FolderPickerDialog(
@@ -131,22 +135,22 @@ fun HomeScreen(
             storageRootPath = storageRootPath,
             showPinToHomeOption = !pickerPinOnlyMode,
             defaultPinToHome = true,
+            showAddAsCategoryOption = true,
             onListChildren = onListChildren,
             onCreateSubfolder = onCreateSubfolder,
-            onConfirmPath = { picked ->
+            onConfirmPathOptions = { picked, shouldPin, shouldAddCat ->
                 showFolderPicker = false
+                if (shouldAddCat) {
+                    onAddFolderAsCategory(picked)
+                }
                 if (pickerPinOnlyMode) {
                     onPinFolder(picked, scanRecursive)
                 } else {
+                    if (shouldPin) {
+                        onPinFolder(picked, scanRecursive)
+                    }
                     onOpenFolder(picked, scanRecursive)
                 }
-            },
-            onConfirmPathWithPin = if (pickerPinOnlyMode) null else { picked, shouldPin ->
-                showFolderPicker = false
-                if (shouldPin) {
-                    onPinFolder(picked, scanRecursive)
-                }
-                onOpenFolder(picked, scanRecursive)
             },
             onDismiss = { showFolderPicker = false }
         )
@@ -497,11 +501,23 @@ fun HomeScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            val isCategory = com.mediasieve.app.data.storage.CategoryFolderHelper.normalizePath(pinned.path) in categoryPaths
                             if (count != null) {
                                 Text(
                                     text = count.toString(),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = if (count > 0) colors.primary else colors.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = { onAddFolderAsCategory(pinned.path) },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Category,
+                                    contentDescription = if (isCategory) "已是分类目标" else "设为分类目标",
+                                    tint = if (isCategory) VioletSecondary else colors.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                             IconButton(
@@ -520,7 +536,7 @@ fun HomeScreen(
                 }
             }
 
-            // Recent Workspaces (expandable + 1-tap pin!)
+            // Recent Workspaces (expandable + 1-tap pin + 1-tap category!)
             if (recentFolders.isNotEmpty() && hasStoragePermission) {
                 item {
                     Row(
@@ -543,6 +559,7 @@ fun HomeScreen(
                 }
                 items(displayedRecents, key = { "recent_${it.path}" }) { recent ->
                     val isPinned = recent.path in pinnedPaths
+                    val isCategory = com.mediasieve.app.data.storage.CategoryFolderHelper.normalizePath(recent.path) in categoryPaths
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -573,6 +590,17 @@ fun HomeScreen(
                                 color = colors.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = { onAddFolderAsCategory(recent.path) },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Category,
+                                contentDescription = if (isCategory) "已是分类目标" else "设为分类目标",
+                                tint = if (isCategory) VioletSecondary else colors.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                         IconButton(
@@ -637,9 +665,12 @@ fun HomeScreen(
                 } else {
                     items(quickFolders, key = { it.path }) { folder ->
                         val isPinned = folder.path in pinnedPaths
+                        val isCategory = com.mediasieve.app.data.storage.CategoryFolderHelper.normalizePath(folder.path) in categoryPaths
                         QuickFolderCard(
                             folder = folder,
                             isPinned = isPinned,
+                            isCategory = isCategory,
+                            onAddAsCategory = { onAddFolderAsCategory(folder.path) },
                             onTogglePin = {
                                 if (isPinned) onUnpinFolder(folder.path)
                                 else onPinFolder(folder.path, scanRecursive)
@@ -743,6 +774,8 @@ private fun HubMiniCard(
 private fun QuickFolderCard(
     folder: FolderSummary,
     isPinned: Boolean,
+    isCategory: Boolean,
+    onAddAsCategory: () -> Unit,
     onTogglePin: () -> Unit,
     onClick: () -> Unit
 ) {
@@ -809,6 +842,17 @@ private fun QuickFolderCard(
             style = MaterialTheme.typography.titleMedium,
             color = if (folder.mediaCount > 0) colors.primary else colors.onSurfaceVariant
         )
+        IconButton(
+            onClick = onAddAsCategory,
+            modifier = Modifier.size(34.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Category,
+                contentDescription = if (isCategory) "已是分类目标" else "设为分类目标",
+                tint = if (isCategory) VioletSecondary else colors.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
         IconButton(
             onClick = onTogglePin,
             modifier = Modifier.size(34.dp)

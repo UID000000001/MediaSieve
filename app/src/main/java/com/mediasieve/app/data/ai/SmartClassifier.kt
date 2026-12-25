@@ -188,12 +188,16 @@ object SmartClassifier {
             )
         }
 
-        // 4. Heavy text screenshot detected by on-device ML Kit OCR (e.g., chat logs, articles)
-        if (ai != null && ai.hasHeavyText && item.maxSide >= 720 && !animeArtNameRegex.containsMatchIn(name)) {
-            return ClassificationResult(
-                SmartBucket.SCREENSHOT,
+        // 4. Heavy text / UI screenshot detected by ML Kit OCR or Visual Feature Analysis
+        if (ai != null && (ai.hasHeavyText || ai.visualScreenshotScore >= 0.65f) &&
+            item.maxSide >= 720 && !animeArtNameRegex.containsMatchIn(name)
+        ) {
+            val detail = if (ai.textCharCount > 0) {
                 "AI 检测到大量文字 (${ai.textCharCount}字 · 疑似聊天/网页截图)"
-            )
+            } else {
+                "视觉特征识别为界面/聊天截图 (${(ai.visualScreenshotScore * 100).toInt()}%)"
+            }
+            return ClassificationResult(SmartBucket.SCREENSHOT, detail)
         }
 
         // 5. Explicit meme/sticker by filename
@@ -241,12 +245,16 @@ object SmartClassifier {
             )
         }
 
-        // 9. On-device AI detected anime/cartoon/illustration art style
-        if (ai != null && ai.isAnimeStyle) {
-            return ClassificationResult(
-                SmartBucket.ANIME_ART,
+        // 9. On-device AI or Visual Feature Engine detected anime/cartoon/illustration art style
+        if (ai != null && (ai.isAnimeStyle || ai.visualAnimeScore >= 0.62f)) {
+            val reason = if (ai.mlKitAnalyzed && ai.visualAnalyzed && ai.visualAnimeScore >= 0.60f) {
+                "AI + 视觉特征识别为绘画/二次元风格"
+            } else if (ai.visualAnalyzed && !ai.mlKitAnalyzed) {
+                "视觉特征识别为插画/二次元画风 (${(ai.visualAnimeScore * 100).toInt()}%)"
+            } else {
                 "AI 识别为绘画/二次元风格"
-            )
+            }
+            return ClassificationResult(SmartBucket.ANIME_ART, reason)
         }
 
         // 10. High-resolution Wallpaper (landscape 1080p+/2K/4K or portrait phone wallpaper without heavy text)

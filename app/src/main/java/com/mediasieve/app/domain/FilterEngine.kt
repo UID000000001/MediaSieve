@@ -114,9 +114,13 @@ object FilterEngine {
             AiFilter.ANY -> true
             AiFilter.HAS_FACE -> ai != null && ai.faceCount > 0
             AiFilter.HEAVY_TEXT -> ai != null && ai.hasHeavyText
-            AiFilter.ANIME_ART_STYLE -> ai != null && ai.isAnimeStyle
+            AiFilter.ANIME_ART_STYLE -> ai != null && (ai.isAnimeStyle || ai.visualAnimeScore >= 0.60f)
             AiFilter.SCENERY -> ai != null && ai.hasScenery
             AiFilter.SENSITIVE_HINT -> ai != null && ai.hasSensitiveHint
+            AiFilter.VISUAL_ANIME -> ai != null && ai.visualAnalyzed && ai.visualAnimeScore >= 0.60f
+            AiFilter.VISUAL_SCREENSHOT -> ai != null && ai.visualAnalyzed && ai.visualScreenshotScore >= 0.62f
+            AiFilter.VISUAL_PHOTO -> ai != null && ai.visualAnalyzed && ai.visualPhotoScore >= 0.62f
+            AiFilter.VISUAL_VIVID -> ai != null && ai.visualTags.any { it.contains("高饱和") }
             AiFilter.ANALYZED_ONLY -> ai != null
             AiFilter.UNANALYZED_ONLY -> ai == null
         }
@@ -147,6 +151,10 @@ object FilterEngine {
             if (item.aiSignals != null) {
                 append(' ')
                 append(item.aiSignals.labels.joinToString(" "))
+                if (item.aiSignals.visualTags.isNotEmpty()) {
+                    append(' ')
+                    append(item.aiSignals.visualTags.joinToString(" "))
+                }
             }
         }
         if (regex != null) {

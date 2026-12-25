@@ -64,7 +64,13 @@ data class AiAnalysisEntity(
     val hasHeavyText: Boolean,
     val hasScenery: Boolean,
     val hasSensitiveHint: Boolean,
-    val analyzedAt: Long
+    val analyzedAt: Long,
+    val visualAnalyzed: Boolean = false,
+    val mlKitAnalyzed: Boolean = true,
+    val visualAnimeScore: Float = 0f,
+    val visualScreenshotScore: Float = 0f,
+    val visualPhotoScore: Float = 0f,
+    val visualTagsJoined: String = ""
 ) {
     fun toSignals(): AiSignals = AiSignals(
         labels = labelsJoined.split("|").filter { it.isNotBlank() },
@@ -74,7 +80,13 @@ data class AiAnalysisEntity(
         hasHeavyText = hasHeavyText,
         hasScenery = hasScenery,
         hasSensitiveHint = hasSensitiveHint,
-        analyzedAt = analyzedAt
+        analyzedAt = analyzedAt,
+        visualAnalyzed = visualAnalyzed,
+        mlKitAnalyzed = mlKitAnalyzed,
+        visualAnimeScore = visualAnimeScore,
+        visualScreenshotScore = visualScreenshotScore,
+        visualPhotoScore = visualPhotoScore,
+        visualTags = visualTagsJoined.split("|").filter { it.isNotBlank() }
     )
 
     companion object {
@@ -94,7 +106,13 @@ data class AiAnalysisEntity(
             hasHeavyText = signals.hasHeavyText,
             hasScenery = signals.hasScenery,
             hasSensitiveHint = signals.hasSensitiveHint,
-            analyzedAt = signals.analyzedAt
+            analyzedAt = signals.analyzedAt,
+            visualAnalyzed = signals.visualAnalyzed,
+            mlKitAnalyzed = signals.mlKitAnalyzed,
+            visualAnimeScore = signals.visualAnimeScore,
+            visualScreenshotScore = signals.visualScreenshotScore,
+            visualPhotoScore = signals.visualPhotoScore,
+            visualTagsJoined = signals.visualTags.joinToString("|")
         )
     }
 }

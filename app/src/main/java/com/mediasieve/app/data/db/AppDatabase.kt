@@ -19,7 +19,7 @@ import java.io.File
         RecentFolderEntity::class,
         PinnedFolderEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -51,6 +51,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `ai_cache` ADD COLUMN `visualAnalyzed` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `ai_cache` ADD COLUMN `mlKitAnalyzed` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `ai_cache` ADD COLUMN `visualAnimeScore` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `ai_cache` ADD COLUMN `visualScreenshotScore` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `ai_cache` ADD COLUMN `visualPhotoScore` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `ai_cache` ADD COLUMN `visualTagsJoined` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -58,7 +69,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "mediasieve.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }

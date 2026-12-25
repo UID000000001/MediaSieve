@@ -64,9 +64,28 @@ class AiMediaAnalyzer {
         "underwear", "flesh", "thigh", "waist", "abdomen", "navel", "chest", "barechested"
     )
 
-    suspend fun analyze(item: MediaItem): AiSignals? = withContext(Dispatchers.Default) {
-        val bitmap = decodePreviewBitmap(item, maxSide = 640) ?: return@withContext null
+    suspend fun analyzeVisualOnly(item: MediaItem, existing: AiSignals? = null): AiSignals? =
+        withContext(Dispatchers.Default) {
+            val visual = VisualFeatureAnalyzer.analyzeMediaFile(item) ?: return@withContext existing
+            val base = existing ?: AiSignals()
+            val mergedAnime = base.isAnimeStyle || visual.animeScore >= 0.62f
+            val mergedHeavyText = base.hasHeavyText || visual.screenshotScore >= 0.68f
+            base.copy(
+                isAnimeStyle = mergedAnime,
+                hasHeavyText = mergedHeavyText,
+                analyzedAt = System.currentTimeMillis(),
+                visualAnalyzed = true,
+                visualAnimeScore = visual.animeScore,
+                visualScreenshotScore = visual.screenshotScore,
+                visualPhotoScore = visual.photoScore,
+                visualTags = visual.tags
+            )
+        }
+
+    suspend fun analyze(item: MediaItem, existing: AiSignals? = null): AiSignals? = withContext(Dispatchers.Default) {
+        val bitmap = decodePreviewBitmap(item, maxSide = 640) ?: return@withContext existing
         try {
+            val visual = VisualFeatureAnalyzer.analyzeBitmap(bitmap)
             val inputImage = InputImage.fromBitmap(bitmap, 0)
 
             val labels = runCatching {
@@ -88,7 +107,7 @@ class AiMediaAnalyzer {
                 ?.replace("\\s+".toRegex(), "")
                 ?.length ?: 0
 
-            val isAnimeStyle = lowerLabels.any { lbl ->
+            val mlAnimeStyle = lowerLabels.any { lbl ->
                 animeLabelKeywords.any { kw -> lbl.contains(kw) }
             }
             val hasScenery = lowerLabels.any { lbl ->
@@ -97,18 +116,29 @@ class AiMediaAnalyzer {
             val hasSensitiveHint = lowerLabels.any { lbl ->
                 sensitiveHintKeywords.any { kw -> lbl.contains(kw) }
             }
-            val hasHeavyText = cleanTextLength >= 35 ||
+            val mlHeavyText = cleanTextLength >= 35 ||
                 (recognizedText != null && recognizedText.textBlocks.size >= 5 && cleanTextLength >= 20)
+
+            val visualAnime = visual?.animeScore ?: existing?.visualAnimeScore ?: 0f
+            val visualScreenshot = visual?.screenshotScore ?: existing?.visualScreenshotScore ?: 0f
+            val visualPhoto = visual?.photoScore ?: existing?.visualPhotoScore ?: 0f
+            val visualTags = visual?.tags ?: existing?.visualTags ?: emptyList()
 
             AiSignals(
                 labels = labelTexts,
                 faceCount = faces.size,
                 textCharCount = cleanTextLength,
-                isAnimeStyle = isAnimeStyle,
-                hasHeavyText = hasHeavyText,
+                isAnimeStyle = mlAnimeStyle || visualAnime >= 0.62f,
+                hasHeavyText = mlHeavyText || visualScreenshot >= 0.68f,
                 hasScenery = hasScenery,
                 hasSensitiveHint = hasSensitiveHint,
-                analyzedAt = System.currentTimeMillis()
+                analyzedAt = System.currentTimeMillis(),
+                visualAnalyzed = visual != null || (existing?.visualAnalyzed == true),
+                mlKitAnalyzed = true,
+                visualAnimeScore = visualAnime,
+                visualScreenshotScore = visualScreenshot,
+                visualPhotoScore = visualPhoto,
+                visualTags = visualTags
             )
         } finally {
             if (!bitmap.isRecycled) {

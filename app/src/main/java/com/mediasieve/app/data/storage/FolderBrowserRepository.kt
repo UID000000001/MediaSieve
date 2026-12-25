@@ -129,6 +129,48 @@ class FolderBrowserRepository {
         return result
     }
 
+    /**
+     * Scans common media roots (DCIM, Pictures, Movies, Download, Tencent) up to 2 levels deep
+     * to discover existing user albums/folders containing media files for one-click category import.
+     */
+    fun discoverExistingMediaFolders(): List<DirectoryEntry> {
+        val root = storageRoot
+        val scanRoots = listOf("DCIM", "Pictures", "Movies", "Download", "Tencent")
+        val seen = LinkedHashSet<String>()
+        val results = ArrayList<DirectoryEntry>()
+
+        fun inspectDir(dir: File, depth: Int) {
+            if (!dir.exists() || !dir.isDirectory || !dir.canRead()) return
+            val name = dir.name
+            if (name == ".MediaSieve_Trash" || name.startsWith(".") || name == "Android") return
+            val canonical = runCatching { dir.canonicalPath }.getOrElse { dir.absolutePath }
+            if (!seen.add(canonical)) return
+
+            val children = dir.listFiles().orEmpty()
+            val mediaCount = children.count { MediaMetadataExtractor.isSupportedMediaFile(it) }
+            val childDirs = children.filter { it.isDirectory && !it.name.startsWith(".") && it.name != ".MediaSieve_Trash" }
+            if (mediaCount > 0) {
+                results.add(
+                    DirectoryEntry(
+                        path = dir.absolutePath,
+                        name = dir.name,
+                        childDirCount = childDirs.size,
+                        directMediaCount = mediaCount,
+                        hasNoMedia = File(dir, ".nomedia").exists()
+                    )
+                )
+            }
+            if (depth < 2) {
+                childDirs.forEach { inspectDir(it, depth + 1) }
+            }
+        }
+
+        scanRoots.forEach { rel ->
+            inspectDir(File(root, rel), 0)
+        }
+        return results.sortedByDescending { it.directMediaCount }
+    }
+
     fun countDirectMedia(dir: File): Int {
         return dir.listFiles()?.count { MediaMetadataExtractor.isSupportedMediaFile(it) } ?: 0
     }

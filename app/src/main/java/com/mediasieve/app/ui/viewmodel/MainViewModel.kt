@@ -74,6 +74,7 @@ data class WorkspaceUiState(
     val scanDone: Int = 0,
     val scanTotal: Int = 0,
     val isAiScanning: Boolean = false,
+    val aiScanModeLabel: String = "",
     val aiDone: Int = 0,
     val aiTotal: Int = 0,
     val isBatchOperating: Boolean = false,
@@ -387,15 +388,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         openFolder(current, includeSubfolders = _uiState.value.includeSubfolders)
     }
 
-    // ==================== On-Device ML Kit AI Scan ====================
+    // ==================== Fast Visual Feature Scan & On-Device ML Kit AI Scan ====================
 
-    fun startAiScan(onlyFiltered: Boolean = false) {
+    fun startVisualScan(onlyFiltered: Boolean = false) {
         if (_uiState.value.isAiScanning) return
         val targets = (if (onlyFiltered) filteredItems.value else _uiState.value.allItems)
-            .filter { it.aiSignals == null }
+            .filter { it.aiSignals?.visualAnalyzed != true }
 
         if (targets.isEmpty()) {
-            showMessage("当前所有媒体已完成本地 AI 分析")
+            showMessage("当前所有媒体已完成视觉特征分析")
             return
         }
 
@@ -403,6 +404,85 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 isAiScanning = true,
+                aiScanModeLabel = "极速视觉特征分析中 · 识别二次元/截图/实拍/色彩",
+                aiDone = 0,
+                aiTotal = targets.size
+            )
+        }
+
+        aiScanJob = viewModelScope.launch {
+            var completed = 0
+            val chunkSize = 12
+            val semaphore = Semaphore(4)
+
+            for (chunk in targets.chunked(chunkSize)) {
+                if (!isActive) break
+                val analyzedPairs = coroutineScope {
+                    chunk.map { item ->
+                        async {
+                            semaphore.withPermit {
+                                val signals = aiAnalyzer.analyzeVisualOnly(item, item.aiSignals)
+                                item to signals
+                            }
+                        }
+                    }.awaitAll()
+                }
+                val updatedMap = HashMap<String, com.mediasieve.app.data.model.AiSignals>()
+                withContext(Dispatchers.IO) {
+                    for ((item, signals) in analyzedPairs) {
+                        completed++
+                        if (signals != null) {
+                            db.aiAnalysisDao().upsert(
+                                AiAnalysisEntity.fromSignals(
+                                    path = item.path,
+                                    size = item.sizeBytes,
+                                    lastModified = item.lastModifiedMs,
+                                    signals = signals
+                                )
+                            )
+                            updatedMap[item.path] = signals
+                        }
+                    }
+                }
+                _uiState.update { state ->
+                    val updatedList = if (updatedMap.isEmpty()) {
+                        state.allItems
+                    } else {
+                        state.allItems.map { existing ->
+                            val sig = updatedMap[existing.path]
+                            if (sig != null) {
+                                SmartClassifier.applyClassification(
+                                    existing.copy(aiSignals = sig),
+                                    displayProfile
+                                )
+                            } else {
+                                existing
+                            }
+                        }
+                    }
+                    state.copy(allItems = updatedList, aiDone = completed)
+                }
+            }
+            _uiState.update { it.copy(isAiScanning = false, aiScanModeLabel = "") }
+            showMessage("极速视觉特征分析完成 ($completed/${targets.size})")
+        }
+    }
+
+    fun startAiScan(onlyFiltered: Boolean = false) {
+        if (_uiState.value.isAiScanning) return
+        val targets = (if (onlyFiltered) filteredItems.value else _uiState.value.allItems)
+            .filter { it.aiSignals?.mlKitAnalyzed != true }
+
+        if (targets.isEmpty()) {
+            showMessage("当前所有媒体已完成本地 AI + 视觉融合分析")
+            return
+        }
+
+        aiScanJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isAiScanning = true,
+                aiScanModeLabel = "本地 ML Kit + 视觉特征融合分析中 · 人脸/文字/画风",
                 aiDone = 0,
                 aiTotal = targets.size
             )
@@ -412,7 +492,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             var completed = 0
             for (item in targets) {
                 if (!isActive) break
-                val signals = aiAnalyzer.analyze(item)
+                val signals = aiAnalyzer.analyze(item, item.aiSignals)
                 completed++
                 if (signals != null) {
                     withContext(Dispatchers.IO) {
@@ -442,16 +522,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { it.copy(aiDone = completed) }
                 }
             }
-            _uiState.update { it.copy(isAiScanning = false) }
-            showMessage("本地 AI 端侧分析完成 ($completed/${targets.size})")
+            _uiState.update { it.copy(isAiScanning = false, aiScanModeLabel = "") }
+            showMessage("本地 AI + 视觉融合分析完成 ($completed/${targets.size})")
         }
     }
 
     fun stopAiScan() {
         aiScanJob?.cancel()
         aiScanJob = null
-        _uiState.update { it.copy(isAiScanning = false) }
-        showMessage("已暂停本地 AI 分析（已完成的结果已自动缓存）")
+        _uiState.update { it.copy(isAiScanning = false, aiScanModeLabel = "") }
+        showMessage("已暂停分析（已完成的结果已自动缓存）")
     }
 
     // ==================== Filtering & Selection ====================
@@ -994,6 +1074,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ==================== Category Management ====================
 
+    fun effectiveDefaultCategoryRoot(): String {
+        val custom = settings.value.defaultCategoryRootPath.trim()
+        if (custom.isNotEmpty()) return custom
+        return File(folderRepo.storageRoot, "Pictures/Rayline").absolutePath
+    }
+
+    fun setDefaultCategoryRootPath(path: String) {
+        viewModelScope.launch {
+            settingsStore.setDefaultCategoryRootPath(path)
+            val label = if (path.isBlank()) "默认目录 (/Pictures/Rayline)" else path.removePrefix(storageRootPath()).ifBlank { path }
+            showMessage("新建分类默认总目录已设为：$label")
+        }
+    }
+
+    suspend fun discoverExistingMediaFolders(): List<DirectoryEntry> = withContext(Dispatchers.IO) {
+        folderRepo.discoverExistingMediaFolders()
+    }
+
+    suspend fun inspectCategoryFolderStatuses(
+        targets: List<CategoryTarget>
+    ): Map<Long, com.mediasieve.app.data.storage.CategoryFolderStatus> = withContext(Dispatchers.IO) {
+        targets.associate { cat ->
+            cat.id to com.mediasieve.app.data.storage.CategoryFolderHelper.inspectStatus(
+                targetPath = cat.targetPath,
+                countMedia = folderRepo::countDirectMedia
+            )
+        }
+    }
+
+    suspend fun countDirectMediaInPath(path: String): Int = withContext(Dispatchers.IO) {
+        val dir = File(path)
+        if (dir.exists() && dir.isDirectory) folderRepo.countDirectMedia(dir) else 0
+    }
+
     fun saveCategory(category: CategoryTarget) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
@@ -1021,6 +1135,163 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             showMessage("已保存分类「${category.name}」")
+        }
+    }
+
+    fun rebindCategoryFolder(
+        category: CategoryTarget,
+        newPath: String,
+        migrateExistingFiles: Boolean
+    ) {
+        val cleanNewPath = newPath.trim()
+        if (cleanNewPath.isEmpty()) return
+        val oldPath = category.targetPath
+        val helper = com.mediasieve.app.data.storage.CategoryFolderHelper
+
+        viewModelScope.launch {
+            var movedCount = 0
+            var failedCount = 0
+
+            withContext(Dispatchers.IO) {
+                val newDir = File(cleanNewPath)
+                if (!newDir.exists()) newDir.mkdirs()
+                fileOps.setNoMedia(newDir, category.createNoMedia)
+
+                if (migrateExistingFiles &&
+                    helper.normalizePath(oldPath) != helper.normalizePath(cleanNewPath)
+                ) {
+                    val oldDir = File(oldPath)
+                    if (oldDir.exists() && oldDir.isDirectory) {
+                        val filesToMove = folderRepo.collectMediaFiles(oldPath, includeSubfolders = false)
+                        if (filesToMove.isNotEmpty()) {
+                            val batchId = UUID.randomUUID().toString()
+                            val policy = settings.value.conflictPolicy
+                            val opRecords = ArrayList<OperationEntity>(filesToMove.size)
+                            for (src in filesToMove) {
+                                when (
+                                    val outcome = fileOps.moveOrCopy(
+                                        sourceFile = src,
+                                        targetDir = newDir,
+                                        isCopy = false,
+                                        conflictPolicy = policy,
+                                        ensureNoMedia = category.createNoMedia
+                                    )
+                                ) {
+                                    is FileOpOutcome.Success -> {
+                                        movedCount++
+                                        opRecords.add(
+                                            OperationEntity(
+                                                batchId = batchId,
+                                                action = OperationAction.MOVE.name,
+                                                sourcePath = outcome.sourcePath,
+                                                destinationPath = outcome.destinationPath,
+                                                categoryName = "迁移:${category.name}",
+                                                sizeBytes = outcome.sizeBytes,
+                                                originalLastModifiedMs = outcome.originalLastModifiedMs,
+                                                timestampMs = System.currentTimeMillis()
+                                            )
+                                        )
+                                    }
+                                    is FileOpOutcome.Skipped -> Unit
+                                    is FileOpOutcome.Failure -> failedCount++
+                                }
+                            }
+                            if (opRecords.isNotEmpty()) {
+                                db.operationDao().insertAll(opRecords)
+                            }
+                        }
+                    }
+                }
+
+                db.categoryDao().update(
+                    CategoryEntity.fromModel(category.copy(targetPath = cleanNewPath))
+                )
+            }
+
+            val msg = buildString {
+                append("已将「${category.name}」目标更换为 ${File(cleanNewPath).name}")
+                if (migrateExistingFiles) {
+                    append("，并迁移了 $movedCount 个文件")
+                    if (failedCount > 0) append("（失败 $failedCount）")
+                }
+            }
+            showMessage(msg)
+        }
+    }
+
+    fun importExistingFoldersAsCategories(paths: List<String>) {
+        if (paths.isEmpty()) return
+        val helper = com.mediasieve.app.data.storage.CategoryFolderHelper
+
+        viewModelScope.launch {
+            var added = 0
+            var skipped = 0
+            withContext(Dispatchers.IO) {
+                val existing = db.categoryDao().getAll()
+                val existingNorm = existing.map { helper.normalizePath(it.targetPath) }.toHashSet()
+                var nextOrder = existing.size
+                val toInsert = ArrayList<CategoryEntity>()
+
+                for (rawPath in paths) {
+                    val norm = helper.normalizePath(rawPath)
+                    if (norm.isBlank() || !existingNorm.add(norm)) {
+                        skipped++
+                        continue
+                    }
+                    val model = helper.buildCategoryFromExistingFolder(rawPath, sortOrder = nextOrder++)
+                    toInsert.add(CategoryEntity.fromModel(model))
+                    added++
+                }
+                if (toInsert.isNotEmpty()) {
+                    db.categoryDao().insertAll(toInsert)
+                }
+            }
+
+            showMessage(
+                when {
+                    added > 0 && skipped > 0 -> "已批量导入 $added 个已有文件夹为分类目标（跳过 $skipped 个已存在）"
+                    added > 0 -> "已批量导入 $added 个已有文件夹为分类目标"
+                    else -> "所选文件夹均已在分类目标列表中"
+                }
+            )
+        }
+    }
+
+    fun promoteFolderToCategory(path: String, customName: String? = null) {
+        val helper = com.mediasieve.app.data.storage.CategoryFolderHelper
+        viewModelScope.launch {
+            val addedName: String? = withContext(Dispatchers.IO) {
+                val existing = db.categoryDao().getAll()
+                val targetNorm = helper.normalizePath(path)
+                if (existing.any { helper.normalizePath(it.targetPath) == targetNorm }) {
+                    return@withContext null
+                }
+                val model = helper.buildCategoryFromExistingFolder(
+                    folderPath = path,
+                    sortOrder = existing.size,
+                    customName = customName
+                )
+                db.categoryDao().insert(CategoryEntity.fromModel(model))
+                model.name
+            }
+            if (addedName != null) {
+                showMessage("已将「$addedName」设为分类目标（可在精分槽和批量分类中使用）")
+            } else {
+                showMessage("该文件夹已在分类目标列表中")
+            }
+        }
+    }
+
+    fun removeUnusedEmptyDefaultCategories(categoryIds: List<Long>) {
+        if (categoryIds.isEmpty()) {
+            showMessage("没有可清理的空默认分类")
+            return
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                categoryIds.forEach { id -> db.categoryDao().deleteById(id) }
+            }
+            showMessage("已清理 ${categoryIds.size} 个未使用的空分类（不会删除磁盘上的任何文件）")
         }
     }
 

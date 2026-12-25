@@ -25,17 +25,28 @@ data class AiSignals(
     val hasHeavyText: Boolean = false,
     val hasScenery: Boolean = false,
     val hasSensitiveHint: Boolean = false,
-    val analyzedAt: Long = 0L
+    val analyzedAt: Long = 0L,
+    val visualAnalyzed: Boolean = false,
+    val mlKitAnalyzed: Boolean = false,
+    val visualAnimeScore: Float = 0f,
+    val visualScreenshotScore: Float = 0f,
+    val visualPhotoScore: Float = 0f,
+    val visualTags: List<String> = emptyList()
 ) {
     val summaryChips: List<String>
         get() = buildList {
             if (faceCount > 0) add("人脸×$faceCount")
-            if (hasHeavyText) add("多文字($textCharCount)")
+            if (hasHeavyText) {
+                add(if (textCharCount > 0) "多文字($textCharCount)" else "疑似多文字/截图")
+            }
             if (isAnimeStyle) add("绘画/二次元")
             if (hasScenery) add("风景/壁纸感")
             if (hasSensitiveHint) add("疑似敏感")
+            visualTags.forEach { tag ->
+                if (size < 6 && !contains(tag)) add(tag)
+            }
             labels.take(3).forEach { label ->
-                if (size < 5 && !contains(label)) add(label)
+                if (size < 6 && !contains(label)) add(label)
             }
         }
 }

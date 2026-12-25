@@ -196,7 +196,7 @@ pub fn classify_bucket(
         return SmartBucket::MemeSticker;
     }
 
-    // Screenshot detection
+    // Heavy text / OCR or visual screenshot detection
     let is_screenshot_name = contains_any(
         &lower,
         &[
@@ -211,7 +211,10 @@ pub fn classify_bucket(
             "微信截图",
         ],
     );
-    if is_screenshot_name || (visual.analyzed && visual.screenshot_score >= 0.65 && !has_exif_camera)
+    if is_screenshot_name
+        || (!has_exif_camera
+            && max_side >= 720
+            && (visual.has_heavy_text || (visual.analyzed && visual.screenshot_score >= 0.65)))
     {
         return SmartBucket::Screenshot;
     }
@@ -229,7 +232,7 @@ pub fn classify_bucket(
         return SmartBucket::RealPhoto;
     }
 
-    // Anime / Illustration detection
+    // Anime / Illustration detection (filename OR AI model OR visual feature engine)
     let is_anime_name = contains_any(
         &lower,
         &[
@@ -237,17 +240,37 @@ pub fn classify_bucket(
             "p站", "二次元", "插画", "_p0", "_p1", "_p2",
         ],
     );
-    if is_anime_name || (visual.analyzed && visual.anime_score >= 0.62) {
+    if is_anime_name || visual.is_anime_style || (visual.analyzed && visual.anime_score >= 0.62) {
         return SmartBucket::AnimeArt;
     }
 
-    // High-res Wallpaper detection (clean 16:9 / 16:10 / 21:9 / 9:19.5 >= 1920px)
-    if max_side >= 1920 && min_side >= 1080 {
-        let ratio = max_side as f64 / min_side.max(1) as f64;
-        let is_wallpaper_name = contains_any(&lower, &["wallpaper", "wall_", "壁纸", "4k", "uhd"]);
-        if is_wallpaper_name || (1.55..=2.45).contains(&ratio) {
+    // Short OCR text meme detection
+    if visual.ocr_char_count >= 2
+        && visual.ocr_char_count <= 32
+        && max_side > 0
+        && max_side <= 1080
+        && size_bytes <= 380 * 1024
+    {
+        return SmartBucket::MemeSticker;
+    }
+
+    // High-res Wallpaper detection (clean 16:9 / 16:10 / 21:9 / 9:19.5 >= 1920px or AI scenery)
+    if !visual.has_heavy_text {
+        if max_side >= 1920 && min_side >= 1080 {
+            let ratio = max_side as f64 / min_side.max(1) as f64;
+            let is_wallpaper_name = contains_any(&lower, &["wallpaper", "wall_", "壁纸", "4k", "uhd"]);
+            if is_wallpaper_name || (1.55..=2.45).contains(&ratio) {
+                return SmartBucket::Wallpaper;
+            }
+        }
+        if visual.has_scenery && (width as u64).saturating_mul(height as u64) >= 2_000_000 {
             return SmartBucket::Wallpaper;
         }
+    }
+
+    // AI face detection fallback for real photos without EXIF
+    if visual.face_count > 0 && max_side >= 1000 && !visual.is_anime_style && !visual.has_heavy_text {
+        return SmartBucket::RealPhoto;
     }
 
     SmartBucket::OtherDownload
@@ -564,6 +587,7 @@ pub fn analyze_image_visuals(path: &Path) -> Option<VisualSignals> {
         screenshot_score,
         photo_score,
         tags,
+        ..Default::default()
     })
 }
 

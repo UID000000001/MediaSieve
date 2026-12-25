@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.PushPin
@@ -46,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mediasieve.app.data.storage.DirectoryEntry
 import com.mediasieve.app.ui.theme.AmberAccent
+import com.mediasieve.app.ui.theme.VioletSecondary
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -56,10 +58,12 @@ fun FolderPickerDialog(
     storageRootPath: String,
     showPinToHomeOption: Boolean = false,
     defaultPinToHome: Boolean = true,
+    showAddAsCategoryOption: Boolean = false,
     onListChildren: suspend (String, Boolean) -> List<DirectoryEntry>,
     onCreateSubfolder: suspend (String, String) -> File?,
     onConfirmPath: (String) -> Unit = {},
     onConfirmPathWithPin: ((String, Boolean) -> Unit)? = null,
+    onConfirmPathOptions: ((String, Boolean, Boolean) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -67,6 +71,7 @@ fun FolderPickerDialog(
     var currentPath by remember { mutableStateOf(initialPath) }
     var showHidden by remember { mutableStateOf(false) }
     var pinToHome by remember { mutableStateOf(defaultPinToHome) }
+    var addAsCategory by remember { mutableStateOf(false) }
     var entries by remember { mutableStateOf<List<DirectoryEntry>>(emptyList()) }
     var showNewFolderInput by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
@@ -278,19 +283,57 @@ fun FolderPickerDialog(
                         )
                     }
                 }
+                if (showAddAsCategoryOption) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(VioletSecondary.copy(alpha = 0.14f))
+                            .clickable { addAsCategory = !addAsCategory }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = addAsCategory,
+                            onCheckedChange = { addAsCategory = it }
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Category,
+                            contentDescription = null,
+                            tint = VioletSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "同时设为分类目标（加入精分快捷槽）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurface
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    if (onConfirmPathWithPin != null) {
-                        onConfirmPathWithPin(currentPath, showPinToHomeOption && pinToHome)
-                    } else {
-                        onConfirmPath(currentPath)
+                    val pin = showPinToHomeOption && pinToHome
+                    val cat = showAddAsCategoryOption && addAsCategory
+                    when {
+                        onConfirmPathOptions != null -> onConfirmPathOptions(currentPath, pin, cat)
+                        onConfirmPathWithPin != null -> onConfirmPathWithPin(currentPath, pin)
+                        else -> onConfirmPath(currentPath)
                     }
                 }
             ) {
-                Text(if (showPinToHomeOption && pinToHome) "固定并打开" else "选择此文件夹")
+                Text(
+                    when {
+                        showPinToHomeOption && pinToHome && showAddAsCategoryOption && addAsCategory -> "固定+设目标"
+                        showPinToHomeOption && pinToHome -> "固定并打开"
+                        showAddAsCategoryOption && addAsCategory -> "设目标并打开"
+                        else -> "选择此文件夹"
+                    }
+                )
             }
         },
         dismissButton = {

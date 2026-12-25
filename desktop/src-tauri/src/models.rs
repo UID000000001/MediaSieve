@@ -1,5 +1,17 @@
 use serde::{Deserialize, Serialize};
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_vlm_provider() -> String {
+    "OLLAMA".to_string()
+}
+
+fn default_vlm_url() -> String {
+    "http://127.0.0.1:11434".to_string()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum MediaType {
@@ -57,14 +69,45 @@ pub enum OperationAction {
     Trash,
 }
 
+/// Combined Visual Feature Analysis + Local Offline AI signals (ONNX / Windows OCR / Local VLM).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct VisualSignals {
+    #[serde(default)]
     pub analyzed: bool,
+    #[serde(default)]
     pub anime_score: f32,
+    #[serde(default)]
     pub screenshot_score: f32,
+    #[serde(default)]
     pub photo_score: f32,
+    #[serde(default)]
     pub tags: Vec<String>,
+    // Local AI Model / OCR / VLM enriched fields
+    #[serde(default)]
+    pub ai_analyzed: bool,
+    #[serde(default)]
+    pub face_count: u32,
+    #[serde(default)]
+    pub ocr_char_count: usize,
+    #[serde(default)]
+    pub ocr_snippet: String,
+    #[serde(default)]
+    pub is_anime_style: bool,
+    #[serde(default)]
+    pub has_heavy_text: bool,
+    #[serde(default)]
+    pub has_scenery: bool,
+    #[serde(default)]
+    pub has_sensitive_hint: bool,
+    #[serde(default)]
+    pub ai_labels: Vec<String>,
+    #[serde(default)]
+    pub vlm_suggested_category: Option<String>,
+    #[serde(default)]
+    pub vlm_summary: Option<String>,
+    #[serde(default)]
+    pub engines_used: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,6 +145,25 @@ pub struct CategoryTarget {
     pub sort_order: i32,
     pub hotkey: Option<String>,
     pub gesture_direction: Option<String>, // UP | DOWN | LEFT | RIGHT
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryFolderStatus {
+    pub exists: bool,
+    pub media_count: usize,
+    pub has_no_media: bool,
+    pub is_default_preset: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveredFolder {
+    pub path: String,
+    pub name: String,
+    pub media_count: usize,
+    pub child_dir_count: usize,
+    pub has_no_media: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -158,6 +220,46 @@ pub struct FolderSummary {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AiModelInfo {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub category: String, // "BUILTIN" | "EXTENSION" | "CUSTOM"
+    pub filename: String,
+    pub size_mb: f32,
+    pub builtin: bool,
+    pub installed: bool,
+    pub active_path: Option<String>,
+    pub download_url_hf: Option<String>,
+    pub download_url_mirror: Option<String>,
+    pub sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiCapabilitiesStatus {
+    pub visual_engine_ready: bool,
+    pub windows_ocr_available: bool,
+    pub builtin_face_ready: bool,
+    pub builtin_classifier_ready: bool,
+    pub anime_ext_ready: bool,
+    pub rating_ext_ready: bool,
+    pub custom_onnx_count: usize,
+    pub vlm_enabled: bool,
+    pub vlm_model: String,
+    pub models_dir: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VlmTestResult {
+    pub ok: bool,
+    pub message: String,
+    pub models: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub theme_mode: String, // "DARK" | "LIGHT" | "SYSTEM" | "AUTO_BG"
     pub accent_hex: String,
@@ -171,6 +273,28 @@ pub struct AppSettings {
     pub discreet_mode: bool,
     pub disguise_private_names: bool,
     pub four_way_mode: bool,
+    #[serde(default)]
+    pub default_category_root: Option<String>,
+    // Local AI Suite settings (Plan 3: Visual + Built-in ONNX/OCR + Extension ONNX + Local VLM)
+    #[serde(default = "default_true")]
+    pub ai_use_onnx_builtin: bool,
+    #[serde(default = "default_true")]
+    pub ai_use_windows_ocr: bool,
+    #[serde(default = "default_true")]
+    pub ai_use_extension_models: bool,
+    #[serde(default)]
+    pub ai_hf_mirror: bool,
+    #[serde(default)]
+    pub vlm_enabled: bool,
+    #[serde(default = "default_vlm_provider")]
+    pub vlm_provider: String, // "OLLAMA" | "OPENAI_COMPAT"
+    #[serde(default = "default_vlm_url")]
+    pub vlm_base_url: String,
+    #[serde(default)]
+    pub vlm_model: String,
+    #[serde(default)]
+    pub vlm_api_key: String,
+    // Security & PIN
     pub pin_salt: Option<String>,
     pub pin_hash: Option<String>,
     pub app_lock_on_launch: bool,
@@ -198,6 +322,16 @@ impl Default for AppSettings {
             discreet_mode: false,
             disguise_private_names: false,
             four_way_mode: false,
+            default_category_root: None,
+            ai_use_onnx_builtin: true,
+            ai_use_windows_ocr: true,
+            ai_use_extension_models: true,
+            ai_hf_mirror: false,
+            vlm_enabled: false,
+            vlm_provider: default_vlm_provider(),
+            vlm_base_url: default_vlm_url(),
+            vlm_model: String::new(),
+            vlm_api_key: String::new(),
             pin_salt: None,
             pin_hash: None,
             app_lock_on_launch: false,
@@ -227,6 +361,17 @@ pub struct PublicSettings {
     pub discreet_mode: bool,
     pub disguise_private_names: bool,
     pub four_way_mode: bool,
+    pub default_category_root: String,
+    pub has_custom_default_root: bool,
+    pub ai_use_onnx_builtin: bool,
+    pub ai_use_windows_ocr: bool,
+    pub ai_use_extension_models: bool,
+    pub ai_hf_mirror: bool,
+    pub vlm_enabled: bool,
+    pub vlm_provider: String,
+    pub vlm_base_url: String,
+    pub vlm_model: String,
+    pub has_vlm_api_key: bool,
     pub has_pin: bool,
     pub app_lock_on_launch: bool,
     pub protect_private_categories: bool,
@@ -239,7 +384,12 @@ pub struct PublicSettings {
 }
 
 impl AppSettings {
-    pub fn to_public(&self, is_portable: bool, data_dir: String) -> PublicSettings {
+    pub fn to_public(
+        &self,
+        is_portable: bool,
+        data_dir: String,
+        effective_default_root: String,
+    ) -> PublicSettings {
         PublicSettings {
             theme_mode: self.theme_mode.clone(),
             accent_hex: self.accent_hex.clone(),
@@ -253,6 +403,21 @@ impl AppSettings {
             discreet_mode: self.discreet_mode,
             disguise_private_names: self.disguise_private_names,
             four_way_mode: self.four_way_mode,
+            default_category_root: effective_default_root,
+            has_custom_default_root: self
+                .default_category_root
+                .as_deref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false),
+            ai_use_onnx_builtin: self.ai_use_onnx_builtin,
+            ai_use_windows_ocr: self.ai_use_windows_ocr,
+            ai_use_extension_models: self.ai_use_extension_models,
+            ai_hf_mirror: self.ai_hf_mirror,
+            vlm_enabled: self.vlm_enabled,
+            vlm_provider: self.vlm_provider.clone(),
+            vlm_base_url: self.vlm_base_url.clone(),
+            vlm_model: self.vlm_model.clone(),
+            has_vlm_api_key: !self.vlm_api_key.trim().is_empty(),
             has_pin: self.pin_hash.is_some(),
             app_lock_on_launch: self.app_lock_on_launch,
             protect_private_categories: self.protect_private_categories,
@@ -280,6 +445,7 @@ pub struct AppBootstrap {
     pub system_folders: Vec<FolderSummary>,
     pub trash_count: usize,
     pub history_count: usize,
+    pub ai_status: AiCapabilitiesStatus,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

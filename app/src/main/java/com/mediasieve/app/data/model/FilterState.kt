@@ -29,14 +29,18 @@ enum class ExifFilter(val displayName: String) {
 }
 
 enum class AiFilter(val displayName: String) {
-    ANY("不限 AI 特征"),
+    ANY("不限 AI/视觉特征"),
     HAS_FACE("含人脸"),
     HEAVY_TEXT("含大量文字/聊天图"),
     ANIME_ART_STYLE("绘画/卡通/二次元风"),
     SCENERY("风景/壁纸感"),
     SENSITIVE_HINT("AI 疑似敏感提示"),
-    ANALYZED_ONLY("仅已 AI 扫描"),
-    UNANALYZED_ONLY("仅未 AI 扫描")
+    VISUAL_ANIME("视觉·疑似二次元/插画"),
+    VISUAL_SCREENSHOT("视觉·疑似界面截图"),
+    VISUAL_PHOTO("视觉·实拍画风"),
+    VISUAL_VIVID("视觉·高饱和色彩"),
+    ANALYZED_ONLY("仅已扫描(AI/视觉)"),
+    UNANALYZED_ONLY("仅未扫描")
 }
 
 enum class SortOption(val displayName: String) {

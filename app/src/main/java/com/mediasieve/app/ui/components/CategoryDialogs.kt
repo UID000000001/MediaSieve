@@ -57,6 +57,7 @@ import com.mediasieve.app.data.model.SwipeDirection
 import com.mediasieve.app.data.storage.DirectoryEntry
 import com.mediasieve.app.ui.theme.CategoryIcons
 import com.mediasieve.app.ui.theme.RoseDanger
+import kotlinx.coroutines.launch
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -224,19 +225,24 @@ fun CategoryPickerSheet(
 fun CategoryEditorDialog(
     initial: CategoryTarget?,
     storageRootPath: String,
+    defaultCategoryRootPath: String = "$storageRootPath/Pictures/Rayline",
+    onCountDirectMedia: (suspend (String) -> Int)? = null,
     onListChildren: suspend (String, Boolean) -> List<DirectoryEntry>,
     onCreateSubfolder: suspend (String, String) -> File?,
     onSave: (CategoryTarget) -> Unit,
+    onRebindWithMigration: ((CategoryTarget, String, Boolean) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val normalizedDefaultRoot = defaultCategoryRootPath.trimEnd('/')
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var disguisedName by remember { mutableStateOf(initial?.disguisedName ?: "系统备份") }
     var targetPath by remember {
         mutableStateOf(
-            initial?.targetPath ?: "$storageRootPath/Pictures/Rayline/新分类"
+            initial?.targetPath ?: "$normalizedDefaultRoot/新分类"
         )
     }
+    var pickedExistingFolder by remember { mutableStateOf(initial != null) }
     var iconKey by remember { mutableStateOf(initial?.iconKey ?: "folder") }
     var colorHex by remember { mutableLongStateOf(initial?.colorHex ?: 0xFF3B82F6) }
     var createNoMedia by remember { mutableStateOf(initial?.createNoMedia ?: false) }
@@ -244,18 +250,89 @@ fun CategoryEditorDialog(
     var gestureDir by remember { mutableStateOf(initial?.gestureDirection) }
     var showPathPicker by remember { mutableStateOf(false) }
 
+    // Migration prompt state when rebinding an existing category whose old folder already holds files
+    var pendingMigrationCount by remember { mutableStateOf<Int?>(null) }
+    var pendingSaveTarget by remember { mutableStateOf<CategoryTarget?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+
+    val targetDirExists = remember(targetPath) {
+        val f = File(targetPath)
+        f.exists() && f.isDirectory
+    }
+
     if (showPathPicker) {
         FolderPickerDialog(
-            title = "选择分类目标目录",
-            initialPath = File(targetPath).parent?.takeIf { File(it).exists() } ?: storageRootPath,
+            title = "选择已有文件夹作为分类目标",
+            initialPath = File(targetPath).takeIf { it.exists() && it.isDirectory }?.absolutePath
+                ?: File(targetPath).parent?.takeIf { File(it).exists() }
+                ?: storageRootPath,
             storageRootPath = storageRootPath,
             onListChildren = onListChildren,
             onCreateSubfolder = onCreateSubfolder,
             onConfirmPath = { picked ->
                 targetPath = picked
+                pickedExistingFolder = true
+                if (initial == null) {
+                    val pickedFile = File(picked)
+                    if (name.isBlank() || name == "新分类") {
+                        name = pickedFile.name
+                    }
+                    if (File(pickedFile, ".nomedia").exists()) {
+                        createNoMedia = true
+                    }
+                    val inferred = com.mediasieve.app.data.storage.CategoryFolderHelper
+                        .buildCategoryFromExistingFolder(picked, sortOrder = 0)
+                    if (iconKey == "folder") iconKey = inferred.iconKey
+                    if (colorHex == 0xFF3B82F6L) colorHex = inferred.colorHex
+                }
                 showPathPicker = false
             },
             onDismiss = { showPathPicker = false }
+        )
+    }
+
+    val migCount = pendingMigrationCount
+    val migTarget = pendingSaveTarget
+    if (migCount != null && migTarget != null && initial != null) {
+        AlertDialog(
+            onDismissRequest = {
+                pendingMigrationCount = null
+                pendingSaveTarget = null
+            },
+            containerColor = colors.surface.copy(alpha = 0.98f),
+            title = { Text("旧目标目录已有 $migCount 个文件") },
+            text = {
+                Text(
+                    "原目录「${initial.targetPath.removePrefix(storageRootPath).ifBlank { initial.targetPath }}」" +
+                        "里已有 $migCount 个图片/视频。更换到新目录「${File(migTarget.targetPath).name}」时，" +
+                        "是否顺便把这 $migCount 个文件一并迁移过去？"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSave(migTarget.copy(targetPath = initial.targetPath))
+                        onRebindWithMigration?.invoke(migTarget.copy(targetPath = initial.targetPath), migTarget.targetPath, true)
+                        pendingMigrationCount = null
+                        pendingSaveTarget = null
+                        onDismiss()
+                    }
+                ) {
+                    Text("一并迁移 ($migCount 项)")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        onSave(migTarget)
+                        pendingMigrationCount = null
+                        pendingSaveTarget = null
+                        onDismiss()
+                    }
+                ) {
+                    Text("仅换后续目标")
+                }
+            }
         )
     }
 
@@ -263,7 +340,7 @@ fun CategoryEditorDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.surface.copy(alpha = 0.98f),
         title = {
-            Text(if (initial == null) "新建分类目标" else "编辑分类「${initial.name}」")
+            Text(if (initial == null) "新建 / 绑定分类目标" else "编辑分类「${initial.name}」")
         },
         text = {
             Column(
@@ -272,49 +349,83 @@ fun CategoryEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = {
-                        name = it
-                        if (initial == null && targetPath.startsWith("$storageRootPath/Pictures/Rayline/")) {
-                            val clean = it.trim().ifEmpty { "新分类" }
-                            targetPath = "$storageRootPath/Pictures/Rayline/$clean"
-                        }
-                    },
-                    label = { Text("分类名称") },
-                    placeholder = { Text("例如：壁纸、表情包、二次元、私密收藏") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("目标文件夹路径", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                // Prominent folder picker FIRST so binding an existing folder is obvious & 1-tap
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "目标文件夹（可绑定任意已有目录）",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurfaceVariant
+                        )
+                        Text(
+                            text = if (targetDirExists) "已有目录" else "将新建目录",
+                            fontSize = 10.sp,
+                            color = if (targetDirExists) colors.primary else colors.onSurfaceVariant,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (targetDirExists) colors.primaryContainer
+                                    else colors.surfaceVariant
+                                )
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(colors.surfaceVariant)
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(1.dp, colors.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .background(colors.primaryContainer.copy(alpha = 0.28f))
                             .clickable { showPathPicker = true }
-                            .padding(12.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.FolderOpen,
                             contentDescription = null,
                             tint = colors.primary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = targetPath,
+                            text = targetPath.removePrefix(storageRootPath).ifBlank { targetPath },
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurface,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "选择目录",
+                            fontSize = 11.sp,
+                            color = colors.onPrimary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.primary)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
                     }
                 }
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = {
+                        name = it
+                        if (initial == null && !pickedExistingFolder && targetPath.startsWith("$normalizedDefaultRoot/")) {
+                            val clean = it.trim().ifEmpty { "新分类" }
+                            targetPath = "$normalizedDefaultRoot/$clean"
+                        }
+                    },
+                    label = { Text("分类名称") },
+                    placeholder = { Text("先选上方已有目录可自动填入，或手动输入") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -451,24 +562,192 @@ fun CategoryEditorDialog(
             Button(
                 enabled = name.isNotBlank() && targetPath.isNotBlank(),
                 onClick = {
-                    onSave(
-                        CategoryTarget(
-                            id = initial?.id ?: 0L,
-                            name = name.trim(),
-                            disguisedName = disguisedName.trim().ifEmpty { "系统归档" },
-                            targetPath = targetPath.trim(),
-                            iconKey = iconKey,
-                            colorHex = colorHex,
-                            createNoMedia = createNoMedia,
-                            isPrivate = isPrivate,
-                            sortOrder = initial?.sortOrder ?: 0,
-                            gestureDirection = gestureDir
-                        )
+                    val built = CategoryTarget(
+                        id = initial?.id ?: 0L,
+                        name = name.trim(),
+                        disguisedName = disguisedName.trim().ifEmpty { "系统归档" },
+                        targetPath = targetPath.trim(),
+                        iconKey = iconKey,
+                        colorHex = colorHex,
+                        createNoMedia = createNoMedia,
+                        isPrivate = isPrivate,
+                        sortOrder = initial?.sortOrder ?: 0,
+                        gestureDirection = gestureDir
                     )
-                    onDismiss()
+                    val helper = com.mediasieve.app.data.storage.CategoryFolderHelper
+                    val pathChanged = initial != null &&
+                        helper.normalizePath(initial.targetPath) != helper.normalizePath(built.targetPath)
+                    if (pathChanged && onCountDirectMedia != null && onRebindWithMigration != null) {
+                        scope.launch {
+                            val oldCount = onCountDirectMedia(initial!!.targetPath)
+                            if (oldCount > 0) {
+                                pendingSaveTarget = built
+                                pendingMigrationCount = oldCount
+                            } else {
+                                onSave(built)
+                                onDismiss()
+                            }
+                        }
+                    } else {
+                        onSave(built)
+                        onDismiss()
+                    }
                 }
             ) {
                 Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        }
+    )
+}
+
+@Composable
+fun BatchImportFoldersDialog(
+    title: String,
+    subtitle: String,
+    candidates: List<DirectoryEntry>,
+    alreadyBoundPaths: Set<String>,
+    storageRootPath: String,
+    onImportPaths: (List<String>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val helper = com.mediasieve.app.data.storage.CategoryFolderHelper
+    val selectablePaths = remember(candidates, alreadyBoundPaths) {
+        candidates
+            .filter { helper.normalizePath(it.path) !in alreadyBoundPaths }
+            .map { it.path }
+    }
+    var selected by remember(candidates) { mutableStateOf(selectablePaths.toSet()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface.copy(alpha = 0.98f),
+        title = {
+            Column {
+                Text(title, style = MaterialTheme.typography.titleLarge)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (candidates.isEmpty()) {
+                    Text(
+                        text = "未找到可导入的文件夹。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 16.dp)
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "已选 ${selected.size} / ${selectablePaths.size} 个可导入目录",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.primary
+                        )
+                        TextButton(
+                            enabled = selectablePaths.isNotEmpty(),
+                            onClick = {
+                                selected = if (selected.size == selectablePaths.size) emptySet()
+                                else selectablePaths.toSet()
+                            }
+                        ) {
+                            Text(if (selected.size == selectablePaths.size) "全不选" else "全选", fontSize = 12.sp)
+                        }
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(300.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(candidates, key = { it.path }) { entry ->
+                            val isBound = helper.normalizePath(entry.path) in alreadyBoundPaths
+                            val isChecked = entry.path in selected
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (isBound) colors.surfaceVariant.copy(alpha = 0.5f)
+                                        else if (isChecked) colors.primaryContainer.copy(alpha = 0.45f)
+                                        else colors.surfaceVariant
+                                    )
+                                    .clickable(enabled = !isBound) {
+                                        selected = if (isChecked) selected - entry.path else selected + entry.path
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                androidx.compose.material3.Checkbox(
+                                    checked = isBound || isChecked,
+                                    enabled = !isBound,
+                                    onCheckedChange = { checked ->
+                                        selected = if (checked) selected + entry.path else selected - entry.path
+                                    }
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = entry.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (isBound) colors.onSurfaceVariant else colors.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (isBound) {
+                                            Text(
+                                                text = "已绑定",
+                                                fontSize = 9.sp,
+                                                color = colors.onSurfaceVariant
+                                            )
+                                        }
+                                        if (entry.hasNoMedia) {
+                                            Text(
+                                                text = ".nomedia",
+                                                fontSize = 9.sp,
+                                                color = colors.primary
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "${entry.path.removePrefix(storageRootPath).ifBlank { entry.path }} · ${entry.directMediaCount} 项",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = selected.isNotEmpty(),
+                onClick = {
+                    onImportPaths(selected.toList())
+                    onDismiss()
+                }
+            ) {
+                Text("批量导入 (${selected.size})")
             }
         },
         dismissButton = {

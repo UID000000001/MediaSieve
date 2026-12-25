@@ -45,6 +45,7 @@ data class AppSettings(
     val conflictPolicy: ConflictPolicy = ConflictPolicy.AUTO_RENAME,
     val copyInsteadOfMove: Boolean = false,
     val fourWayGestureMode: Boolean = false,
+    val defaultCategoryRootPath: String = "",
     // Appearance, Light/Dark & Custom Background Theme
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val accentColorHex: Long = ThemePresets.DEFAULT_ACCENT_HEX,
@@ -98,6 +99,7 @@ class PrivacySettingsStore(private val context: Context) {
         val CONFLICT_POLICY = stringPreferencesKey("conflict_policy")
         val COPY_INSTEAD_OF_MOVE = booleanPreferencesKey("copy_instead_of_move")
         val FOUR_WAY_GESTURE_MODE = booleanPreferencesKey("four_way_gesture_mode")
+        val DEFAULT_CATEGORY_ROOT_PATH = stringPreferencesKey("default_category_root_path")
 
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ACCENT_COLOR_HEX = longPreferencesKey("accent_color_hex")
@@ -143,6 +145,7 @@ class PrivacySettingsStore(private val context: Context) {
             } ?: ConflictPolicy.AUTO_RENAME,
             copyInsteadOfMove = prefs[Keys.COPY_INSTEAD_OF_MOVE] ?: false,
             fourWayGestureMode = prefs[Keys.FOUR_WAY_GESTURE_MODE] ?: false,
+            defaultCategoryRootPath = prefs[Keys.DEFAULT_CATEGORY_ROOT_PATH].orEmpty(),
             themeMode = themeName?.let {
                 runCatching { ThemeMode.valueOf(it) }.getOrNull()
             } ?: ThemeMode.SYSTEM,
@@ -256,6 +259,17 @@ class PrivacySettingsStore(private val context: Context) {
 
     suspend fun setFourWayGestureMode(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.FOUR_WAY_GESTURE_MODE] = enabled }
+    }
+
+    suspend fun setDefaultCategoryRootPath(path: String) {
+        context.settingsDataStore.edit { prefs ->
+            val trimmed = path.trim()
+            if (trimmed.isEmpty()) {
+                prefs.remove(Keys.DEFAULT_CATEGORY_ROOT_PATH)
+            } else {
+                prefs[Keys.DEFAULT_CATEGORY_ROOT_PATH] = trimmed
+            }
+        }
     }
 
     // ==================== Theme & Custom Background ====================

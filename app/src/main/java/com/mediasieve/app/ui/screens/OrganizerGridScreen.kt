@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Badge
@@ -49,6 +51,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -56,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -98,11 +102,14 @@ fun OrganizerGridScreen(
     pinnedFolders: List<PinnedFolderEntity>,
     recentFolders: List<RecentFolderEntity>,
     isCurrentFolderPinned: Boolean,
+    isCurrentFolderCategory: Boolean,
     isCopyMode: Boolean,
     disguisePrivateNames: Boolean,
     storageRootPath: String,
+    defaultCategoryRootPath: String,
     onBack: () -> Unit,
     onTogglePinCurrentFolder: () -> Unit,
+    onPromoteCurrentFolderAsCategory: () -> Unit,
     onOpenTriage: (String?) -> Unit,
     onSelectBucket: (SmartBucket?) -> Unit,
     onUpdateFilter: ((FilterState) -> FilterState) -> Unit,
@@ -114,6 +121,7 @@ fun OrganizerGridScreen(
     onClassifySelected: (CategoryTarget) -> Unit,
     onTransferSelectedToFolder: (String, Boolean, Boolean) -> Unit,
     onTrashSelected: () -> Unit,
+    onStartVisualScan: () -> Unit,
     onStartAiScan: () -> Unit,
     onStopAiScan: () -> Unit,
     onToggleDiscreetMode: () -> Unit,
@@ -131,9 +139,12 @@ fun OrganizerGridScreen(
     var showCategoryPicker by remember { mutableStateOf(false) }
     var showCrossFolderSheet by remember { mutableStateOf(false) }
     var showCreateCategory by remember { mutableStateOf(false) }
+    var showAiModeSheet by remember { mutableStateOf(false) }
 
     val selectionMode = uiState.selectedPaths.isNotEmpty()
     val analyzedCount = remember(uiState.allItems) { uiState.allItems.count { it.aiSignals != null } }
+    val visualCount = remember(uiState.allItems) { uiState.allItems.count { it.aiSignals?.visualAnalyzed == true } }
+    val mlKitCount = remember(uiState.allItems) { uiState.allItems.count { it.aiSignals?.mlKitAnalyzed == true } }
 
     if (showFilterSheet) {
         FilterBottomSheet(
@@ -180,11 +191,118 @@ fun OrganizerGridScreen(
         CategoryEditorDialog(
             initial = null,
             storageRootPath = storageRootPath,
+            defaultCategoryRootPath = defaultCategoryRootPath,
             onListChildren = onListChildren,
             onCreateSubfolder = onCreateSubfolder,
             onSave = onSaveNewCategory,
             onDismiss = { showCreateCategory = false }
         )
+    }
+
+    if (showAiModeSheet) {
+        val aiSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showAiModeSheet = false },
+            sheetState = aiSheetState,
+            containerColor = colors.surface.copy(alpha = 0.98f)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("选择本地智能分析引擎", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = "两种引擎均 100% 本地离线运行，可单独执行也可叠加融合，结果自动缓存。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.primaryContainer.copy(alpha = 0.45f))
+                        .clickable {
+                            showAiModeSheet = false
+                            onStartVisualScan()
+                        }
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(colors.primary.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "极速视觉特征分析（已完成 $visualCount/${uiState.allItems.size}）",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.onSurface
+                        )
+                        Text(
+                            text = "纯像素毫秒级分析：识别二次元插画、界面截图、实拍画风与高饱和色彩，适合大文件夹秒扫。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(VioletSecondary.copy(alpha = 0.14f))
+                        .clickable {
+                            showAiModeSheet = false
+                            onStartAiScan()
+                        }
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(VioletSecondary.copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = VioletSecondary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "完整 AI 模型 + 视觉融合分析（已完成 $mlKitCount/${uiState.allItems.size}）",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.onSurface
+                        )
+                        Text(
+                            text = "运行内置 Google ML Kit 端侧模型并融合视觉特征：人脸检测、中英文 OCR、语义标签与疑似敏感提示。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
     }
 
     Scaffold(
@@ -221,6 +339,13 @@ fun OrganizerGridScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onPromoteCurrentFolderAsCategory) {
+                        Icon(
+                            imageVector = androidx.compose.material.icons.Icons.Rounded.Category,
+                            contentDescription = if (isCurrentFolderCategory) "已是分类目标" else "将当前目录设为分类目标",
+                            tint = if (isCurrentFolderCategory) VioletSecondary else colors.onSurfaceVariant
+                        )
+                    }
                     IconButton(onClick = onTogglePinCurrentFolder) {
                         Icon(
                             imageVector = if (isCurrentFolderPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
@@ -401,7 +526,7 @@ fun OrganizerGridScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "本地 ML Kit 端侧识别中 (${uiState.aiDone}/${uiState.aiTotal}) · 检测人脸/文字/画风",
+                            text = "${uiState.aiScanModeLabel.ifBlank { "本地智能分析中" }} (${uiState.aiDone}/${uiState.aiTotal})",
                             style = MaterialTheme.typography.labelSmall,
                             color = VioletSecondary
                         )
@@ -418,7 +543,7 @@ fun OrganizerGridScreen(
                     IconButton(onClick = onStopAiScan, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.StopCircle,
-                            contentDescription = "暂停 AI",
+                            contentDescription = "暂停分析",
                             tint = VioletSecondary
                         )
                     }
@@ -481,7 +606,7 @@ fun OrganizerGridScreen(
 
                 FilledTonalButton(
                     enabled = !uiState.isAiScanning && uiState.allItems.isNotEmpty(),
-                    onClick = onStartAiScan,
+                    onClick = { showAiModeSheet = true },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = VioletSecondary.copy(alpha = 0.16f),
@@ -496,7 +621,7 @@ fun OrganizerGridScreen(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = if (analyzedCount > 0) "AI($analyzedCount)" else "AI辅助",
+                        text = if (analyzedCount > 0) "AI/视觉($analyzedCount)" else "AI/视觉",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )

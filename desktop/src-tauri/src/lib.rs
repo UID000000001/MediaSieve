@@ -1,3 +1,4 @@
+pub mod ai_engine;
 pub mod classifier;
 pub mod file_ops;
 pub mod media_server;
@@ -6,20 +7,28 @@ pub mod security;
 pub mod store;
 pub mod updater;
 
-use crate::classifier::{analyze_image_visuals, classify_bucket, extract_image_palette, extract_media_item};
+use crate::ai_engine::{fetch_vlm_models, AiCache, AiRuntime};
+use crate::classifier::{
+    analyze_image_visuals, classify_bucket, extract_image_palette, extract_media_item,
+};
 use crate::file_ops::{
     ensure_nomedia, execute_transfer, move_to_trash, new_id, now_ms, restore_trash_entry,
     reveal_in_explorer, undo_operation,
 };
 use crate::media_server::{start_media_server, MediaServerHandle};
 use crate::models::{
-    AppBootstrap, BatchActionResult, CategoryTarget, ConflictPolicy, MediaItem, MediaType,
-    OperationAction, OperationRecord, PinnedFolder, PublicSettings, RecentFolder, TrashEntry,
-    UpdateCheckResult, VisualSignals,
+    AiCapabilitiesStatus, AiModelInfo, AppBootstrap, BatchActionResult, CategoryFolderStatus,
+    CategoryTarget, ConflictPolicy, DiscoveredFolder, MediaItem, MediaType, OperationAction,
+    OperationRecord, PinnedFolder, PublicSettings, RecentFolder, TrashEntry, UpdateCheckResult,
+    VisualSignals, VlmTestResult,
 };
-use crate::store::{discover_system_folders, AppStore};
+use crate::store::{
+    build_category_from_existing_folder, count_top_level_media, discover_existing_media_folders,
+    discover_system_folders, is_default_preset_path, list_child_subfolders, normalize_path_key,
+    AppStore,
+};
 use rayon::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -31,11 +40,14 @@ const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct SharedState {
     pub store: Mutex<AppStore>,
     pub media: MediaServerHandle,
+    pub ai_runtime: Mutex<AiRuntime>,
+    pub ai_cache: Mutex<AiCache>,
 }
 
 #[tauri::command]
 fn bootstrap_app(state: State<'_, SharedState>) -> Result<AppBootstrap, String> {
     let store = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+    let ai_rt = state.ai_runtime.lock().map_err(|_| "AI锁异常".to_string())?;
     let mut categories = store.state.categories.clone();
     categories.sort_by_key(|c| c.sort_order);
 
@@ -43,16 +55,14 @@ fn bootstrap_app(state: State<'_, SharedState>) -> Result<AppBootstrap, String> 
         version: APP_VERSION.to_string(),
         media_base_url: state.media.base_url.clone(),
         media_token: state.media.token.clone(),
-        settings: store
-            .state
-            .settings
-            .to_public(store.is_portable, store.data_dir.to_string_lossy().to_string()),
+        settings: store.public_settings(),
         categories,
         pinned_folders: store.state.pinned_folders.clone(),
         recent_folders: store.state.recent_folders.clone(),
         system_folders: discover_system_folders(),
         trash_count: store.state.trash_entries.len(),
         history_count: store.state.operations.iter().filter(|o| !o.undone).count(),
+        ai_status: ai_rt.capabilities_status(&store.state.settings),
     })
 }
 
@@ -88,6 +98,27 @@ fn scan_folder(
         .filter_map(|p| extract_media_item(p))
         .collect();
 
+    // Hydrate cached visual + AI analysis results automatically
+    if let Ok(cache) = state.ai_cache.lock() {
+        for item in &mut items {
+            if let Some(cached) = cache.get_fresh(&item.path, item.size_bytes, item.modified_ms) {
+                item.bucket = classify_bucket(
+                    &item.name,
+                    &item.ext,
+                    item.media_type,
+                    item.size_bytes,
+                    item.width,
+                    item.height,
+                    item.duration_ms,
+                    item.is_animated,
+                    item.has_exif_camera,
+                    &cached,
+                );
+                item.visual = cached;
+            }
+        }
+    }
+
     items.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
 
     // Record in recent folders
@@ -116,8 +147,22 @@ fn scan_folder(
 }
 
 #[tauri::command]
-fn analyze_visual_batch(paths: Vec<String>) -> Result<HashMap<String, (VisualSignals, models::SmartBucket)>, String> {
-    let results: Vec<(String, VisualSignals, models::SmartBucket)> = paths
+fn analyze_visual_batch(
+    paths: Vec<String>,
+    state: State<'_, SharedState>,
+) -> Result<HashMap<String, (VisualSignals, models::SmartBucket)>, String> {
+    let existing_cache_map: HashMap<String, VisualSignals> = state
+        .ai_cache
+        .lock()
+        .map(|c| {
+            paths
+                .iter()
+                .filter_map(|p| c.entries.get(p).map(|e| (p.clone(), e.signals.clone())))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let results: Vec<(String, u64, i64, VisualSignals, models::SmartBucket)> = paths
         .par_iter()
         .take(240)
         .filter_map(|p| {
@@ -127,6 +172,27 @@ fn analyze_visual_batch(paths: Vec<String>) -> Result<HashMap<String, (VisualSig
                 return None;
             }
             let vis = analyze_image_visuals(&pb)?;
+            // Preserve any existing AI model/OCR/VLM signals while refreshing visual feature scores
+            let merged = if let Some(prev) = existing_cache_map.get(p) {
+                let mut m = prev.clone();
+                m.analyzed = true;
+                m.anime_score = vis.anime_score;
+                m.screenshot_score = vis.screenshot_score;
+                m.photo_score = vis.photo_score;
+                for t in &vis.tags {
+                    if !m.tags.contains(t) {
+                        m.tags.push(t.clone());
+                    }
+                }
+                if !m.engines_used.iter().any(|e| e == "视觉特征") {
+                    m.engines_used.insert(0, "视觉特征".to_string());
+                }
+                m
+            } else {
+                let mut m = vis;
+                m.engines_used.push("视觉特征".to_string());
+                m
+            };
             let new_bucket = classify_bucket(
                 &item.name,
                 &item.ext,
@@ -137,17 +203,136 @@ fn analyze_visual_batch(paths: Vec<String>) -> Result<HashMap<String, (VisualSig
                 item.duration_ms,
                 item.is_animated,
                 item.has_exif_camera,
-                &vis,
+                &merged,
             );
-            Some((p.clone(), vis, new_bucket))
+            Some((p.clone(), item.size_bytes, item.modified_ms, merged, new_bucket))
         })
         .collect();
 
+    let data_dir = state
+        .store
+        .lock()
+        .map(|s| s.data_dir.clone())
+        .unwrap_or_default();
+
     let mut map = HashMap::new();
-    for (p, vis, b) in results {
-        map.insert(p, (vis, b));
+    if let Ok(mut cache) = state.ai_cache.lock() {
+        for (p, sz, mtime, vis, b) in results {
+            cache.put(p.clone(), sz, mtime, vis.clone());
+            map.insert(p, (vis, b));
+        }
+        cache.save(&data_dir);
     }
     Ok(map)
+}
+
+#[tauri::command]
+fn analyze_ai_batch(
+    paths: Vec<String>,
+    include_vlm: bool,
+    state: State<'_, SharedState>,
+) -> Result<HashMap<String, (VisualSignals, models::SmartBucket)>, String> {
+    let (settings, cat_names, data_dir) = {
+        let store = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+        let names = store
+            .state
+            .categories
+            .iter()
+            .map(|c| c.name.clone())
+            .collect::<Vec<_>>();
+        (store.state.settings.clone(), names, store.data_dir.clone())
+    };
+
+    let limit = if include_vlm && settings.vlm_enabled { 24 } else { 80 };
+    let mut rt = state.ai_runtime.lock().map_err(|_| "AI引擎锁异常".to_string())?;
+    let mut map = HashMap::new();
+    let mut to_cache = Vec::new();
+
+    for p in paths.into_iter().take(limit) {
+        let pb = PathBuf::from(&p);
+        let Some(item) = extract_media_item(&pb) else {
+            continue;
+        };
+        if item.media_type == MediaType::Video {
+            continue;
+        }
+        if let Ok(sig) = rt.analyze_image_full(&pb, &settings, &cat_names, include_vlm) {
+            let new_bucket = classify_bucket(
+                &item.name,
+                &item.ext,
+                item.media_type,
+                item.size_bytes,
+                item.width,
+                item.height,
+                item.duration_ms,
+                item.is_animated,
+                item.has_exif_camera,
+                &sig,
+            );
+            to_cache.push((p.clone(), item.size_bytes, item.modified_ms, sig.clone()));
+            map.insert(p, (sig, new_bucket));
+        }
+    }
+
+    if let Ok(mut cache) = state.ai_cache.lock() {
+        for (p, sz, mtime, sig) in to_cache {
+            cache.put(p, sz, mtime, sig);
+        }
+        cache.save(&data_dir);
+    }
+    Ok(map)
+}
+
+#[tauri::command]
+fn list_ai_models(state: State<'_, SharedState>) -> Result<Vec<AiModelInfo>, String> {
+    let rt = state.ai_runtime.lock().map_err(|_| "AI锁异常".to_string())?;
+    Ok(rt.list_models())
+}
+
+#[tauri::command]
+fn get_ai_status(state: State<'_, SharedState>) -> Result<AiCapabilitiesStatus, String> {
+    let store = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+    let rt = state.ai_runtime.lock().map_err(|_| "AI锁异常".to_string())?;
+    Ok(rt.capabilities_status(&store.state.settings))
+}
+
+#[tauri::command]
+fn download_ai_model(
+    model_id: String,
+    use_mirror: bool,
+    state: State<'_, SharedState>,
+) -> Result<AiModelInfo, String> {
+    let mut rt = state.ai_runtime.lock().map_err(|_| "AI锁异常".to_string())?;
+    rt.download_catalog_model(&model_id, use_mirror)
+}
+
+#[tauri::command]
+fn import_custom_onnx_model(
+    onnx_path: String,
+    labels_path: Option<String>,
+    state: State<'_, SharedState>,
+) -> Result<AiModelInfo, String> {
+    let mut rt = state.ai_runtime.lock().map_err(|_| "AI锁异常".to_string())?;
+    rt.import_custom_onnx(
+        Path::new(&onnx_path),
+        labels_path.as_deref().filter(|s| !s.trim().is_empty()).map(Path::new),
+    )
+}
+
+#[tauri::command]
+fn delete_ai_model(model_id: String, state: State<'_, SharedState>) -> Result<Vec<AiModelInfo>, String> {
+    let mut rt = state.ai_runtime.lock().map_err(|_| "AI锁异常".to_string())?;
+    rt.delete_model(&model_id)?;
+    Ok(rt.list_models())
+}
+
+#[tauri::command]
+fn fetch_vlm_models_cmd(
+    provider: String,
+    base_url: String,
+    api_key: String,
+) -> Result<VlmTestResult, String> {
+    fetch_vlm_models(&provider, &base_url, &api_key)
 }
 
 #[tauri::command]
@@ -427,6 +612,51 @@ fn list_history(state: State<'_, SharedState>) -> Result<Vec<OperationRecord>, S
     Ok(store.state.operations.clone())
 }
 
+// ==================== Category & Existing-Folder Workflows ====================
+
+#[tauri::command]
+fn inspect_category_statuses(
+    state: State<'_, SharedState>,
+) -> Result<HashMap<String, CategoryFolderStatus>, String> {
+    let store = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+    let mut out = HashMap::new();
+    for cat in &store.state.categories {
+        let dir = Path::new(&cat.target_path);
+        let exists = dir.exists() && dir.is_dir();
+        let media_count = if exists { count_top_level_media(dir) } else { 0 };
+        out.insert(
+            cat.id.clone(),
+            CategoryFolderStatus {
+                exists,
+                media_count,
+                has_no_media: exists && dir.join(".nomedia").exists(),
+                is_default_preset: is_default_preset_path(&cat.target_path),
+            },
+        );
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn count_folder_media(path: String) -> usize {
+    let p = Path::new(&path);
+    if p.exists() && p.is_dir() {
+        count_top_level_media(p)
+    } else {
+        0
+    }
+}
+
+#[tauri::command]
+fn discover_existing_media_folders_cmd() -> Vec<DiscoveredFolder> {
+    discover_existing_media_folders()
+}
+
+#[tauri::command]
+fn list_child_subfolders_cmd(parent_path: String) -> Vec<DiscoveredFolder> {
+    list_child_subfolders(Path::new(&parent_path))
+}
+
 #[tauri::command]
 fn save_category(cat: CategoryTarget, state: State<'_, SharedState>) -> Result<Vec<CategoryTarget>, String> {
     let mut store = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
@@ -456,6 +686,199 @@ fn save_category(cat: CategoryTarget, state: State<'_, SharedState>) -> Result<V
     store.state.categories.sort_by_key(|c| c.sort_order);
     let _ = store.save();
     Ok(store.state.categories.clone())
+}
+
+#[tauri::command]
+fn rebind_category_folder(
+    category_id: String,
+    new_path: String,
+    migrate_existing_files: bool,
+    state: State<'_, SharedState>,
+) -> Result<(Vec<CategoryTarget>, String, Option<String>), String> {
+    let clean_new = new_path.trim().to_string();
+    if clean_new.is_empty() {
+        return Err("目标目录路径不能为空".into());
+    }
+    let mut store = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+    let policy = store.state.settings.conflict_policy;
+
+    let (old_path, cat_name, create_nomedia) = {
+        let cat = store
+            .state
+            .categories
+            .iter()
+            .find(|c| c.id == category_id)
+            .ok_or_else(|| "未找到该分类".to_string())?;
+        (cat.target_path.clone(), cat.name.clone(), cat.create_no_media)
+    };
+
+    let new_dir = PathBuf::from(&clean_new);
+    fs::create_dir_all(&new_dir).map_err(|e| format!("无法创建目标目录：{}", e))?;
+    if create_nomedia {
+        let _ = ensure_nomedia(&new_dir, true);
+    }
+
+    let mut moved = 0usize;
+    let mut failed = 0usize;
+    let mut batch_id_opt = None;
+
+    if migrate_existing_files && normalize_path_key(&old_path) != normalize_path_key(&clean_new) {
+        let old_dir = Path::new(&old_path);
+        if old_dir.exists() && old_dir.is_dir() {
+            let batch_id = new_id("batch");
+            let mut new_ops = Vec::new();
+            if let Ok(rd) = fs::read_dir(old_dir) {
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    if p.is_file() && classifier::detect_media_type(&p).is_some() {
+                        match execute_transfer(
+                            &p,
+                            &new_dir,
+                            OperationAction::Move,
+                            policy,
+                            &batch_id,
+                            &format!("迁移分类「{}」", cat_name),
+                            create_nomedia,
+                        ) {
+                            Ok(Some(op)) => {
+                                moved += 1;
+                                new_ops.push(op);
+                            }
+                            Ok(None) => {}
+                            Err(_) => failed += 1,
+                        }
+                    }
+                }
+            }
+            if !new_ops.is_empty() {
+                store.state.operations.splice(0..0, new_ops);
+                store.state.operations.truncate(500);
+                batch_id_opt = Some(batch_id);
+            }
+        }
+    }
+
+    if let Some(cat) = store.state.categories.iter_mut().find(|c| c.id == category_id) {
+        cat.target_path = clean_new.clone();
+    }
+    let _ = store.save();
+
+    let folder_name = new_dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&clean_new);
+    let msg = if migrate_existing_files {
+        format!(
+            "已将「{}」换绑至「{}」，并迁移 {} 个文件{}",
+            cat_name,
+            folder_name,
+            moved,
+            if failed > 0 { format!("（失败 {}）", failed) } else { String::new() }
+        )
+    } else {
+        format!("已将「{}」目标目录更换为「{}」", cat_name, folder_name)
+    };
+    Ok((store.state.categories.clone(), msg, batch_id_opt))
+}
+
+#[tauri::command]
+fn import_folders_as_categories(
+    paths: Vec<String>,
+    state: State<'_, SharedState>,
+) -> Result<(Vec<CategoryTarget>, String), String> {
+    let mut store = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+    let mut existing_keys: HashSet<String> = store
+        .state
+        .categories
+        .iter()
+        .map(|c| normalize_path_key(&c.target_path))
+        .collect();
+    let mut used_hotkeys: HashSet<String> = store
+        .state
+        .categories
+        .iter()
+        .filter_map(|c| c.hotkey.clone())
+        .collect();
+
+    let mut added = 0usize;
+    let mut skipped = 0usize;
+    for p in paths {
+        let key = normalize_path_key(&p);
+        if key.is_empty() || !existing_keys.insert(key) {
+            skipped += 1;
+            continue;
+        }
+        let sort_order = store.state.categories.len() as i32;
+        let cat = build_category_from_existing_folder(&p, sort_order, &mut used_hotkeys);
+        store.state.categories.push(cat);
+        added += 1;
+    }
+
+    if added > 0 {
+        let _ = store.save();
+    }
+    let msg = match (added, skipped) {
+        (a, s) if a > 0 && s > 0 => format!("已批量导入 {} 个已有文件夹为分类目标（跳过 {} 个已绑定）", a, s),
+        (a, _) if a > 0 => format!("已批量导入 {} 个已有文件夹为分类目标", a),
+        _ => "所选文件夹均已在分类目标列表中".to_string(),
+    };
+    Ok((store.state.categories.clone(), msg))
+}
+
+#[tauri::command]
+fn promote_folder_to_category(
+    path: String,
+    state: State<'_, SharedState>,
+) -> Result<(Vec<CategoryTarget>, String), String> {
+    let mut store = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+    let key = normalize_path_key(&path);
+    if store
+        .state
+        .categories
+        .iter()
+        .any(|c| normalize_path_key(&c.target_path) == key)
+    {
+        return Ok((store.state.categories.clone(), "该文件夹已在分类目标列表中".to_string()));
+    }
+    let mut used_hotkeys: HashSet<String> = store
+        .state
+        .categories
+        .iter()
+        .filter_map(|c| c.hotkey.clone())
+        .collect();
+    let sort_order = store.state.categories.len() as i32;
+    let cat = build_category_from_existing_folder(&path, sort_order, &mut used_hotkeys);
+    let label = cat.name.clone();
+    store.state.categories.push(cat);
+    let _ = store.save();
+    Ok((
+        store.state.categories.clone(),
+        format!("已将「{}」设为分类目标（可在批量分类与全屏精分中使用）", label),
+    ))
+}
+
+#[tauri::command]
+fn clean_empty_default_categories(
+    ids: Vec<String>,
+    state: State<'_, SharedState>,
+) -> Result<(Vec<CategoryTarget>, String), String> {
+    if ids.is_empty() {
+        let store = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+        return Ok((store.state.categories.clone(), "没有可清理的空默认分类".to_string()));
+    }
+    let id_set: HashSet<String> = ids.into_iter().collect();
+    let mut store = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+    let before = store.state.categories.len();
+    store.state.categories.retain(|c| !id_set.contains(&c.id));
+    let removed = before.saturating_sub(store.state.categories.len());
+    for (idx, c) in store.state.categories.iter_mut().enumerate() {
+        c.sort_order = idx as i32;
+    }
+    let _ = store.save();
+    Ok((
+        store.state.categories.clone(),
+        format!("已清理 {} 个未使用的空默认分类（未删除任何文件）", removed),
+    ))
 }
 
 #[tauri::command]
@@ -513,6 +936,16 @@ struct SettingsPatch {
     discreet_mode: Option<bool>,
     disguise_private_names: Option<bool>,
     four_way_mode: Option<bool>,
+    default_category_root: Option<String>,
+    ai_use_onnx_builtin: Option<bool>,
+    ai_use_windows_ocr: Option<bool>,
+    ai_use_extension_models: Option<bool>,
+    ai_hf_mirror: Option<bool>,
+    vlm_enabled: Option<bool>,
+    vlm_provider: Option<String>,
+    vlm_base_url: Option<String>,
+    vlm_model: Option<String>,
+    vlm_api_key: Option<String>,
     app_lock_on_launch: Option<bool>,
     protect_private_categories: Option<bool>,
 }
@@ -530,13 +963,23 @@ fn update_settings(patch: SettingsPatch, state: State<'_, SharedState>) -> Resul
     if let Some(v) = patch.discreet_mode { s.discreet_mode = v; }
     if let Some(v) = patch.disguise_private_names { s.disguise_private_names = v; }
     if let Some(v) = patch.four_way_mode { s.four_way_mode = v; }
+    if let Some(v) = patch.default_category_root {
+        let trimmed = v.trim().to_string();
+        s.default_category_root = if trimmed.is_empty() { None } else { Some(trimmed) };
+    }
+    if let Some(v) = patch.ai_use_onnx_builtin { s.ai_use_onnx_builtin = v; }
+    if let Some(v) = patch.ai_use_windows_ocr { s.ai_use_windows_ocr = v; }
+    if let Some(v) = patch.ai_use_extension_models { s.ai_use_extension_models = v; }
+    if let Some(v) = patch.ai_hf_mirror { s.ai_hf_mirror = v; }
+    if let Some(v) = patch.vlm_enabled { s.vlm_enabled = v; }
+    if let Some(v) = patch.vlm_provider { s.vlm_provider = v; }
+    if let Some(v) = patch.vlm_base_url { s.vlm_base_url = v; }
+    if let Some(v) = patch.vlm_model { s.vlm_model = v; }
+    if let Some(v) = patch.vlm_api_key { s.vlm_api_key = v; }
     if let Some(v) = patch.app_lock_on_launch { s.app_lock_on_launch = v; }
     if let Some(v) = patch.protect_private_categories { s.protect_private_categories = v; }
     let _ = store.save();
-    Ok(store
-        .state
-        .settings
-        .to_public(store.is_portable, store.data_dir.to_string_lossy().to_string()))
+    Ok(store.public_settings())
 }
 
 #[tauri::command]
@@ -560,10 +1003,7 @@ fn set_custom_background(source_path: String, state: State<'_, SharedState>) -> 
     }
     s.theme_mode = "AUTO_BG".into();
     let _ = store.save();
-    Ok(store
-        .state
-        .settings
-        .to_public(store.is_portable, store.data_dir.to_string_lossy().to_string()))
+    Ok(store.public_settings())
 }
 
 #[tauri::command]
@@ -580,10 +1020,7 @@ fn clear_custom_background(state: State<'_, SharedState>) -> Result<PublicSettin
         s.theme_mode = "DARK".into();
     }
     let _ = store.save();
-    Ok(store
-        .state
-        .settings
-        .to_public(store.is_portable, store.data_dir.to_string_lossy().to_string()))
+    Ok(store.public_settings())
 }
 
 #[tauri::command]
@@ -598,10 +1035,7 @@ fn set_pin(pin: String, state: State<'_, SharedState>) -> Result<PublicSettings,
     store.state.settings.pin_salt = Some(salt);
     store.state.settings.pin_hash = Some(hash);
     let _ = store.save();
-    Ok(store
-        .state
-        .settings
-        .to_public(store.is_portable, store.data_dir.to_string_lossy().to_string()))
+    Ok(store.public_settings())
 }
 
 #[tauri::command]
@@ -612,10 +1046,7 @@ fn clear_pin(state: State<'_, SharedState>) -> Result<PublicSettings, String> {
     s.pin_hash = None;
     s.app_lock_on_launch = false;
     let _ = store.save();
-    Ok(store
-        .state
-        .settings
-        .to_public(store.is_portable, store.data_dir.to_string_lossy().to_string()))
+    Ok(store.public_settings())
 }
 
 #[tauri::command]
@@ -643,10 +1074,7 @@ fn set_security_question(
     store.state.settings.security_salt = Some(salt);
     store.state.settings.security_answer_hash = Some(hash);
     let _ = store.save();
-    Ok(store
-        .state
-        .settings
-        .to_public(store.is_portable, store.data_dir.to_string_lossy().to_string()))
+    Ok(store.public_settings())
 }
 
 #[tauri::command]
@@ -658,10 +1086,7 @@ fn generate_recovery_code_cmd(state: State<'_, SharedState>) -> Result<(String, 
     store.state.settings.recovery_salt = Some(salt);
     store.state.settings.recovery_code_hash = Some(hash);
     let _ = store.save();
-    let pub_s = store
-        .state
-        .settings
-        .to_public(store.is_portable, store.data_dir.to_string_lossy().to_string());
+    let pub_s = store.public_settings();
     Ok((code, pub_s))
 }
 
@@ -690,10 +1115,7 @@ fn recover_pin_via_security_question(
     store.state.settings.pin_hash = Some(security::hash_pin(trimmed, &salt));
     store.state.settings.pin_salt = Some(salt);
     let _ = store.save();
-    Ok(store
-        .state
-        .settings
-        .to_public(store.is_portable, store.data_dir.to_string_lossy().to_string()))
+    Ok(store.public_settings())
 }
 
 #[tauri::command]
@@ -721,10 +1143,7 @@ fn recover_pin_via_recovery_code(
     store.state.settings.pin_hash = Some(security::hash_pin(trimmed, &salt));
     store.state.settings.pin_salt = Some(salt);
     let _ = store.save();
-    Ok(store
-        .state
-        .settings
-        .to_public(store.is_portable, store.data_dir.to_string_lossy().to_string()))
+    Ok(store.public_settings())
 }
 
 #[tauri::command]
@@ -732,10 +1151,7 @@ fn accept_legal_consent(version: u32, state: State<'_, SharedState>) -> Result<P
     let mut store = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
     store.state.settings.legal_consent_version = version;
     let _ = store.save();
-    Ok(store
-        .state
-        .settings
-        .to_public(store.is_portable, store.data_dir.to_string_lossy().to_string()))
+    Ok(store.public_settings())
 }
 
 #[tauri::command]
@@ -751,10 +1167,14 @@ fn check_for_updates() -> UpdateCheckResult {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let store = AppStore::load();
+    let ai_runtime = AiRuntime::new(&store.data_dir);
+    let ai_cache = AiCache::load(&store.data_dir);
     let media = start_media_server(store.thumb_cache_dir(), store.custom_bg_file());
     let shared = SharedState {
         store: Mutex::new(store),
         media,
+        ai_runtime: Mutex::new(ai_runtime),
+        ai_cache: Mutex::new(ai_cache),
     };
 
     tauri::Builder::default()
@@ -765,6 +1185,13 @@ pub fn run() {
             bootstrap_app,
             scan_folder,
             analyze_visual_batch,
+            analyze_ai_batch,
+            list_ai_models,
+            get_ai_status,
+            download_ai_model,
+            import_custom_onnx_model,
+            delete_ai_model,
+            fetch_vlm_models_cmd,
             categorize_files,
             transfer_files,
             trash_files,
@@ -773,7 +1200,15 @@ pub fn run() {
             restore_trash_items,
             empty_trash,
             list_history,
+            inspect_category_statuses,
+            count_folder_media,
+            discover_existing_media_folders_cmd,
+            list_child_subfolders_cmd,
             save_category,
+            rebind_category_folder,
+            import_folders_as_categories,
+            promote_folder_to_category,
+            clean_empty_default_categories,
             delete_category,
             pin_folder,
             unpin_folder,
@@ -842,11 +1277,9 @@ mod tests {
     fn mp4_mvhd_box_parser_reads_duration() {
         let dir = TempDir::new().unwrap();
         let mp4 = dir.path().join("sample.mp4");
-        // Build minimal moov -> mvhd (version 0: timescale=1000, duration=1440000ms = 24 min)
         let mut mvhd = vec![0u8; 32];
         mvhd[0..4].copy_from_slice(&(32u32).to_be_bytes());
         mvhd[4..8].copy_from_slice(b"mvhd");
-        // version=0 at byte 8, timescale at bytes 20..24, duration at bytes 24..28
         mvhd[20..24].copy_from_slice(&(1000u32).to_be_bytes());
         mvhd[24..28].copy_from_slice(&(1_440_000u32).to_be_bytes());
 
@@ -873,10 +1306,14 @@ mod tests {
         assert!(!security::verify_security_answer("my dog", &q_salt, &q_hash));
 
         let code = security::generate_recovery_code();
-        assert_eq!(code.len(), 14); // XXXX-XXXX-XXXX
+        assert_eq!(code.len(), 14);
         let r_salt = security::generate_salt_hex();
         let r_hash = security::hash_recovery_code(&code, &r_salt);
-        assert!(security::verify_recovery_code(&code.replace('-', "").to_lowercase(), &r_salt, &r_hash));
+        assert!(security::verify_recovery_code(
+            &code.replace('-', "").to_lowercase(),
+            &r_salt,
+            &r_hash
+        ));
     }
 
     #[test]
@@ -893,7 +1330,6 @@ mod tests {
         fs::write(&f1, b"new-content").unwrap();
         fs::write(&existing, b"old-content").unwrap();
 
-        // Move with AutoRename conflict policy
         let op = execute_transfer(
             &f1,
             &dst_dir,
@@ -911,12 +1347,10 @@ mod tests {
         assert!(dst_dir.join("photo (1).jpg").exists());
         assert_eq!(fs::read(&existing).unwrap(), b"old-content");
 
-        // Undo move restores original file back to src_dir
         undo_operation(&op).unwrap();
         assert!(f1.exists());
         assert!(!dst_dir.join("photo (1).jpg").exists());
 
-        // Trash & restore
         let (tr, _op2) = move_to_trash(&f1, &trash_dir, MediaType::Image, "b2").unwrap();
         assert!(!f1.exists());
         assert!(Path::new(&tr.trash_path).exists());
@@ -934,5 +1368,52 @@ mod tests {
         assert!(updater::is_newer_version("1.4.0", "1.4.0-beta1"));
         assert!(!updater::is_newer_version("v1.4.0", "1.4.0"));
         assert!(!updater::is_newer_version("v1.3.0", "1.4.0"));
+    }
+
+    #[test]
+    fn vlm_json_parser_handles_fenced_and_plain_json() {
+        let fenced = "```json\n{\"tags\":[\"二次元\",\"插画\"],\"suggestedCategory\":\"二次元\",\"isAnimeStyle\":true,\"hasSensitiveHint\":false,\"hasFace\":false,\"hasHeavyText\":false,\"hasScenery\":true,\"summary\":\"动漫风景插画\"}\n```";
+        let parsed = ai_engine::parse_vlm_json(fenced).expect("should parse fenced JSON");
+        assert!(parsed.is_anime_style);
+        assert!(parsed.has_scenery);
+        assert_eq!(parsed.suggested_category.as_deref(), Some("二次元"));
+        assert_eq!(parsed.tags.len(), 2);
+    }
+
+    #[test]
+    fn existing_folder_category_builder_assigns_metadata_and_hotkeys() {
+        let mut used = HashSet::from(["1".to_string(), "2".to_string()]);
+        let wall = build_category_from_existing_folder("D:/图库/高清壁纸", 0, &mut used);
+        assert_eq!(wall.name, "高清壁纸");
+        assert_eq!(wall.icon_key, "image");
+        assert_eq!(wall.hotkey.as_deref(), Some("3"));
+
+        let priv_cat = build_category_from_existing_folder("D:/图库/私密收藏", 1, &mut used);
+        assert!(priv_cat.is_private);
+        assert!(priv_cat.create_no_media);
+        assert_eq!(priv_cat.disguised_name, "系统归档");
+        assert_eq!(priv_cat.hotkey.as_deref(), Some("4"));
+
+        assert!(is_default_preset_path("C:\\Users\\A\\Pictures\\Rayline\\照片"));
+        assert!(!is_default_preset_path("D:\\MyAlbums\\壁纸"));
+    }
+
+    #[test]
+    fn builtin_onnx_models_execute_when_present() {
+        let tmp = TempDir::new().unwrap();
+        let mut rt = AiRuntime::new(tmp.path());
+        if rt.resolve_model_file(ai_engine::YUNET_FILENAME).is_some()
+            && rt.resolve_model_file(ai_engine::MOBILENET_FILENAME).is_some()
+        {
+            let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(256, 256, |x, y| {
+                image::Rgb([(x % 255) as u8, (y % 255) as u8, 128])
+            }));
+            let faces = rt.run_yunet_face_count(&img).expect("YuNet should run");
+            assert_eq!(faces, 0);
+            let (labels, _, _, _) = rt
+                .run_mobilenet_v2(&img)
+                .expect("MobileNetV2 should run");
+            assert!(!labels.is_empty());
+        }
     }
 }

@@ -214,7 +214,7 @@ fun FilterBottomSheet(
                     }
                 }
 
-                FilterSectionTitle("端侧 AI 特征筛选（需先运行 AI 扫描）")
+                FilterSectionTitle("端侧 AI 与视觉特征筛选（需先运行视觉特征或 AI 扫描）")
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
